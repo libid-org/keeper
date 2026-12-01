@@ -396,7 +396,9 @@ fn network_file_entry_refuses_name_and_google_jwt_roots() {
         let err = KeeperConfig::load(&path).unwrap_err();
         let message = format!("{err:#}");
         assert!(
-            message.contains("only `rpc_url` and `signer` may accompany `network_file`"),
+            message.contains(
+                "only `rpc_url`, `signer` and `balance_floor` may accompany `network_file`"
+            ),
             "{field}: {message}"
         );
     }
