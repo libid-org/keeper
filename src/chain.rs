@@ -250,6 +250,8 @@ mod tests {
     const NOW: u64 = 1_700_000_000;
     const HOUR: u64 = 60 * 60;
     const WEEK: u64 = 7 * 24 * HOUR;
+    /// `READING_LIFETIME()` of the lists deployed before `PREVIOUS_GRACE`.
+    const READING_LIFETIME: u64 = 30 * 24 * HOUR;
 
     fn key(kid: &str, seed: u8) -> GoogleKey {
         GoogleKey {
@@ -291,6 +293,13 @@ mod tests {
                 moduli: previous,
             };
             self.previous_until = self.current.observedAt + PREVIOUS_GRACE.as_secs();
+            self
+        }
+
+        /// The same contract on a list without `PREVIOUS_GRACE`, which trusts
+        /// a previous-only key until its reading's lifetime ends.
+        fn without_grace(mut self) -> Self {
+            self.previous_until = self.previous.observedAt + READING_LIFETIME;
             self
         }
 
@@ -421,6 +430,28 @@ mod tests {
         assert!(reading.needs_rotation(), "{reading:?}");
     }
 
+    /// On a list without the grace K1's trust runs out with the previous
+    /// reading's lifetime, weeks after the swap: the hold runs from the
+    /// current reading instead, so K1 is restored once it is as old as the hold.
+    #[tokio::test]
+    async fn a_restored_key_on_a_list_without_the_grace_needs_a_rotation_once_the_hold_passed(
+    ) {
+        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+        let reading = Roots::new(
+            vec![k2.modulus_hash, k3.modulus_hash],
+            NOW - DROP_HOLD.as_secs(),
+        )
+        .after(
+            vec![k1.modulus_hash, k2.modulus_hash],
+            NOW + WEEK - READING_LIFETIME,
+        )
+        .without_grace()
+        .read(&[k1, k2, k3])
+        .await;
+        assert_eq!(reading.restored, vec!["k1".to_string()]);
+        assert!(reading.needs_rotation(), "{reading:?}");
+    }
+
     /// Google dropped K2 and the hold has passed; the generation before the
     /// chain's reading was read at `previous_at`.
     async fn drop_after_two_rotations(previous_at: u64) -> RootsReading {
@@ -440,6 +471,17 @@ mod tests {
     async fn a_drop_needs_no_rotation_inside_the_cap() {
         let reading = drop_after_two_rotations(NOW - ROTATION_CAP.as_secs() + 1).await;
         assert_eq!(reading.capped_until, Some(NOW + 1));
+        assert!(!reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// That generation was read half an hour before the hold: it may have
+    /// landed up to the freshness window later, inside the hold, so it still
+    /// caps.
+    #[tokio::test]
+    async fn a_reading_older_than_the_hold_still_caps_inside_the_freshness_window() {
+        let reading =
+            drop_after_two_rotations(NOW - DROP_HOLD.as_secs() - HOUR / 2).await;
+        assert!(reading.capped_until.is_some(), "{reading:?}");
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
 
