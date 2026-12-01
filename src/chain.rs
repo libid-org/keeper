@@ -41,6 +41,7 @@ use libid_contracts::bindings::ceremony::GoogleJwtRoots;
 use crate::{
     config::{
         DROP_HOLD,
+        PREVIOUS_GRACE,
         ROTATION_CAP,
     },
     decision::{
@@ -61,12 +62,17 @@ pub struct RootsReading {
     /// after its grace period instead of at the next renewal.
     pub dropped: Vec<B256>,
     /// The chain time the drop hold ends, while it holds: until then
-    /// `dropped` and `restored` call for no rotation.
+    /// `dropped` calls for no rotation.
     pub held_until: Option<u64>,
     /// Kids of keys Google publishes that the contract's previous generation
     /// lists and its current one does not. Restoring one is a swap back,
-    /// which waits for the drop hold like a drop.
+    /// which waits for a hold like a drop.
     pub restored: Vec<String>,
+    /// The chain time the restore hold ends, while it holds: until then
+    /// `restored` calls for no rotation. It runs from the swap that moved
+    /// the keys to `previous`, which a refresh of the current set, open to
+    /// anyone, cannot move.
+    pub restore_held_until: Option<u64>,
     /// The chain time the rotation cap ends, while it holds: until then
     /// nothing calls for a rotation.
     pub capped_until: Option<u64>,
@@ -74,15 +80,15 @@ pub struct RootsReading {
 
 impl RootsReading {
     /// True outside the rotation cap when any key justifies a rotation, a
-    /// restored key's only once the drop hold has passed, or when Google
-    /// dropped a key the current generation still lists and the hold has
-    /// passed.
+    /// restored key's only once the restore hold has passed, or when Google
+    /// dropped a key the current generation still lists and the drop hold
+    /// has passed.
     pub fn needs_rotation(&self) -> bool {
-        let held = self.held_until.is_some();
+        let restoring = self.restore_held_until.is_some();
         self.capped_until.is_none()
-            && ((!held && !self.dropped.is_empty())
+            && ((self.held_until.is_none() && !self.dropped.is_empty())
                 || self.keys.iter().any(|(kid, v)| {
-                    v.needs_rotation() && !(held && self.restored.contains(kid))
+                    v.needs_rotation() && !(restoring && self.restored.contains(kid))
                 }))
     }
 }
@@ -109,16 +115,16 @@ pub async fn read_roots<P: Provider>(
 ) -> Result<RootsReading> {
     let contract = GoogleJwtRoots::new(roots, provider);
     let mut keys = Vec::with_capacity(google_keys.len());
+    let mut expiries = Vec::with_capacity(google_keys.len());
     for key in google_keys {
         let expiry = contract
             .trustedHashExpiresAt(key.modulus_hash)
             .call()
             .await
             .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
-        keys.push((
-            key.kid.clone(),
-            key_verdict(to_expiry(expiry), now, threshold),
-        ));
+        let expiry = to_expiry(expiry);
+        keys.push((key.kid.clone(), key_verdict(expiry, now, threshold)));
+        expiries.push(expiry);
     }
     let generations = contract
         .currentKeys()
@@ -126,13 +132,26 @@ pub async fn read_roots<P: Provider>(
         .await
         .context("currentKeys() failed")?;
     let (current, previous) = (generations.current, generations.previous);
-    let restored = google_keys
+    let restored: Vec<_> = google_keys
         .iter()
-        .filter(|key| {
+        .zip(&expiries)
+        .filter(|(key, _)| {
             previous.moduli.contains(&key.modulus_hash)
                 && !current.moduli.contains(&key.modulus_hash)
         })
-        .map(|key| key.kid.clone())
+        .collect();
+    // A key only `previous` lists is trusted until `PREVIOUS_GRACE` after
+    // the swap. A list without that grace trusts it far longer, and there
+    // the current reading's time is the earlier.
+    let swapped_at = restored
+        .iter()
+        .map(|(_, expiry)| expiry.unwrap_or(0).saturating_sub(PREVIOUS_GRACE.as_secs()))
+        .min();
+    let restore_held_until =
+        swapped_at.and_then(|at| hold_end(at.min(current.observedAt), now, DROP_HOLD));
+    let restored = restored
+        .into_iter()
+        .map(|(key, _)| key.kid.clone())
         .collect();
     let dropped = current
         .moduli
@@ -144,6 +163,7 @@ pub async fn read_roots<P: Provider>(
         dropped,
         held_until: hold_end(current.observedAt, now, DROP_HOLD),
         restored,
+        restore_held_until,
         capped_until: hold_end(previous.observedAt, now, ROTATION_CAP),
     })
 }
@@ -239,10 +259,12 @@ mod tests {
     }
 
     /// A `GoogleJwtRoots` holding two generations: it trusts a current key
-    /// for a month and a key only the previous generation lists for an hour.
+    /// for a month and a key only the previous generation lists until
+    /// `PREVIOUS_GRACE` after the swap that moved it there.
     struct Roots {
         current: Generation,
         previous: Generation,
+        previous_until: u64,
     }
 
     impl Roots {
@@ -257,16 +279,25 @@ mod tests {
                     observedAt: 0,
                     moduli: Vec::new(),
                 },
+                previous_until: 0,
             }
         }
 
         /// The same contract with `previous`, read at `observed_at`, as its
-        /// previous generation.
+        /// previous generation, swapped out when the current one was read.
         fn after(mut self, previous: Vec<B256>, observed_at: u64) -> Self {
             self.previous = Generation {
                 observedAt: observed_at,
                 moduli: previous,
             };
+            self.previous_until = self.current.observedAt + PREVIOUS_GRACE.as_secs();
+            self
+        }
+
+        /// The same contract after a newer reading of the current set, which
+        /// moves only `current.observedAt`.
+        fn refreshed(mut self, observed_at: u64) -> Self {
+            self.current.observedAt = observed_at;
             self
         }
 
@@ -274,7 +305,7 @@ mod tests {
             if self.current.moduli.contains(modulus) {
                 NOW + 4 * WEEK
             } else if self.previous.moduli.contains(modulus) {
-                NOW + HOUR
+                self.previous_until
             } else {
                 0
             }
@@ -347,13 +378,16 @@ mod tests {
 
     /// Google publishes K1, K2 and K3; the chain swapped K1 for K3, so only
     /// the previous generation lists K1 and its trust is running out.
-    async fn restore_of_k1(current_at: u64) -> RootsReading {
+    /// The swap landed at `swapped_at` and the current set was last read at
+    /// `read_at`.
+    async fn restore_of_k1(swapped_at: u64, read_at: u64) -> RootsReading {
         let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        Roots::new(vec![k2.modulus_hash, k3.modulus_hash], current_at)
+        Roots::new(vec![k2.modulus_hash, k3.modulus_hash], swapped_at)
             .after(
                 vec![k1.modulus_hash, k2.modulus_hash],
                 NOW - ROTATION_CAP.as_secs(),
             )
+            .refreshed(read_at)
             .read(&[k1, k2, k3])
             .await
     }
@@ -362,9 +396,10 @@ mod tests {
     /// have served the reading, so restoring K1 waits as a drop does.
     #[tokio::test]
     async fn a_restored_key_needs_no_rotation_inside_the_hold() {
-        let reading = restore_of_k1(NOW - DROP_HOLD.as_secs() + 1).await;
+        let swapped_at = NOW - DROP_HOLD.as_secs() + 1;
+        let reading = restore_of_k1(swapped_at, swapped_at).await;
         assert_eq!(reading.restored, vec!["k1".to_string()]);
-        assert_eq!(reading.held_until, Some(NOW + 1));
+        assert_eq!(reading.restore_held_until, Some(NOW + 1));
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
 
@@ -372,7 +407,17 @@ mod tests {
     /// rotation that restores it.
     #[tokio::test]
     async fn a_restored_key_needs_a_rotation_once_the_hold_passed() {
-        let reading = restore_of_k1(NOW - DROP_HOLD.as_secs()).await;
+        let swapped_at = NOW - DROP_HOLD.as_secs();
+        let reading = restore_of_k1(swapped_at, swapped_at).await;
+        assert!(reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// Anyone may land a newer reading of the set without K1 a second ago:
+    /// the hold still runs from the swap, so K1 is restored when it ends.
+    #[tokio::test]
+    async fn a_refresh_after_the_swap_does_not_restart_the_restore_hold() {
+        let reading = restore_of_k1(NOW - DROP_HOLD.as_secs(), NOW - 1).await;
+        assert_eq!(reading.restore_held_until, None);
         assert!(reading.needs_rotation(), "{reading:?}");
     }
 

@@ -250,7 +250,7 @@ async fn rotate_with(
                         ),
                     }
                 }
-                if let Some(held_until) = reading.held_until {
+                if let Some(held_until) = reading.restore_held_until {
                     for kid in &reading.restored {
                         tracing::info!(
                             network = %network.name,
@@ -266,7 +266,7 @@ async fn rotate_with(
                         network = %network.name,
                         contract = %contract,
                         capped_until,
-                        "two rotations inside the cap; no rotation until it ends"
+                        "two readings inside the cap; no rotation until it ends"
                     );
                 }
                 if reading.needs_rotation() {
@@ -444,7 +444,7 @@ pub async fn status(config: &KeeperConfig, networks: &[ResolvedNetwork]) -> Resu
                         None => println!("{:<16} {modulus} dropped by Google", network.name),
                     }
                 }
-                if let Some(held_until) = reading.held_until {
+                if let Some(held_until) = reading.restore_held_until {
                     for kid in &reading.restored {
                         println!(
                             "{:<16} {kid} published again, restore held until {held_until}",
@@ -454,7 +454,7 @@ pub async fn status(config: &KeeperConfig, networks: &[ResolvedNetwork]) -> Resu
                 }
                 if let Some(capped_until) = reading.capped_until {
                     println!(
-                        "{:<16} two rotations inside the cap, none until {capped_until}",
+                        "{:<16} two readings inside the cap, none until {capped_until}",
                         network.name
                     );
                 }
