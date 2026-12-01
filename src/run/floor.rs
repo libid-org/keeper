@@ -107,6 +107,7 @@ impl Io for Payer {
             dropped: Vec::new(),
             held_until: None,
             restored: Vec::new(),
+            restore_held_until: None,
             capped_until: None,
         })
     }
