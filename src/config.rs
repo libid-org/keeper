@@ -24,7 +24,11 @@ use std::{
 };
 
 use alloy::{
-    primitives::Address,
+    network::EthereumWallet,
+    primitives::{
+        Address,
+        U256,
+    },
     rpc::client::RpcClient,
 };
 use anyhow::{
@@ -32,6 +36,7 @@ use anyhow::{
     Context,
     Result,
 };
+use libid_signer::SignerSource;
 use serde::Deserialize;
 use toml::de;
 
@@ -132,6 +137,11 @@ pub struct NetworkEntry {
     /// Per-network gas signer spec, overriding the global `signer`.
     #[serde(default)]
     pub signer: Option<String>,
+    /// The signer's balance, in wei, under which a tick fails once its work
+    /// is done (`"28600000000000000"`). A string: TOML integers stop at
+    /// 2^63, under some native tokens' floors.
+    #[serde(default)]
+    pub balance_floor: Option<U256>,
 }
 
 /// A network after resolution: the contract known, its address parsed.
@@ -153,6 +163,8 @@ pub struct ResolvedNetwork {
     pub signer: Option<String>,
     /// The `GoogleJwtRoots` proxy on this network.
     pub google_jwt_roots: Address,
+    /// The signer's balance, in wei, under which a tick fails.
+    pub balance_floor: Option<U256>,
 }
 
 /// A TOML document that does not parse, placed by line and column without the
@@ -245,8 +257,8 @@ impl NetworkEntry {
                     bail!(
                         "network entry referencing '{}' also sets `name` or \
                          `google_jwt_roots` — the chain-configurations file is the \
-                         source of truth for both; only `rpc_url` and `signer` may \
-                         accompany `network_file`",
+                         source of truth for both; only `rpc_url`, `signer` and \
+                         `balance_floor` may accompany `network_file`",
                         file.display()
                     );
                 }
@@ -294,12 +306,16 @@ impl NetworkEntry {
                  or reference a network file with it deployed)"
             );
         };
+        if self.balance_floor.is_some() && signer.is_none() {
+            bail!("network '{name}' sets `balance_floor` but no gas signer whose balance it bounds");
+        }
         Ok(ResolvedNetwork {
             name,
             rpc_url,
             rpc_timeout,
             signer,
             google_jwt_roots,
+            balance_floor: self.balance_floor,
         })
     }
 }
@@ -308,6 +324,20 @@ impl ResolvedNetwork {
     /// A client for this network's endpoint, bounded by its `rpc_timeout`.
     pub fn client(&self) -> reqwest::Result<RpcClient> {
         self.rpc_url.client(self.rpc_timeout)
+    }
+
+    /// The gas signer's wallet and address: it pays the gas and the Notary
+    /// Fee of every rotation on this network.
+    pub async fn payer(&self) -> Result<(EthereumWallet, Address)> {
+        let spec = self.signer.as_deref().with_context(|| {
+            format!("network '{}' has no gas signer configured", self.name)
+        })?;
+        let source = SignerSource::from_spec(spec)
+            .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
+        source
+            .build_wallet(None)
+            .await
+            .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))
     }
 }
 

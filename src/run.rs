@@ -1,7 +1,13 @@
 //! The tick: poll → decide → (maybe) notarize → submit. Plus the read-only
 //! status table.
 
-use alloy::providers::ProviderBuilder;
+use alloy::{
+    primitives::U256,
+    providers::{
+        Provider,
+        ProviderBuilder,
+    },
+};
 use anyhow::{
     bail,
     Context,
@@ -37,12 +43,15 @@ pub struct TickOutcome {
     pub rotations_submitted: usize,
     /// Errors encountered (an erroring network never blocks the others).
     pub errors: usize,
+    /// Networks whose gas signer holds less than the network's floor.
+    pub under_floor: usize,
 }
 
 impl TickOutcome {
-    /// True when everything the tick attempted succeeded.
+    /// True when everything the tick attempted succeeded and every gas
+    /// signer holds its network's floor.
     pub fn is_success(&self) -> bool {
-        self.errors == 0
+        self.errors == 0 && self.under_floor == 0
     }
 }
 
@@ -105,6 +114,8 @@ trait Io {
     async fn notarize(&self) -> Result<NotarizedJwks>;
     /// One `rotate` on `network`, with the Notary Fee attached.
     async fn submit(&self, network: &ResolvedNetwork, calldata: Vec<u8>) -> Result<()>;
+    /// The balance of `network`'s gas signer.
+    async fn balance(&self, network: &ResolvedNetwork) -> Result<U256>;
 }
 
 /// Google's endpoint, each network's RPC and the configured notary.
@@ -132,6 +143,15 @@ impl Io for Live<'_> {
     async fn submit(&self, network: &ResolvedNetwork, calldata: Vec<u8>) -> Result<()> {
         submit_to(network, calldata).await
     }
+
+    async fn balance(&self, network: &ResolvedNetwork) -> Result<U256> {
+        let (_, payer) = network.payer().await?;
+        let provider = ProviderBuilder::new().connect_client(network.client()?);
+        provider
+            .get_balance(payer)
+            .await
+            .with_context(|| format!("reading the balance of {payer}"))
+    }
 }
 
 /// One pass over every network. Decisions come first for ALL networks, so a
@@ -146,8 +166,44 @@ pub async fn tick(
     tick_with(&Live { config }, networks, dry_run).await
 }
 
-/// [`tick`] over the sources `io` names.
+/// [`tick`] over the sources `io` names: the rotations, then each floor, so
+/// a low balance never stops a rotation it can still pay for.
 async fn tick_with(
+    io: &impl Io,
+    networks: &[ResolvedNetwork],
+    dry_run: bool,
+) -> TickOutcome {
+    let mut outcome = rotate_with(io, networks, dry_run).await;
+    for network in networks {
+        let Some(floor) = network.balance_floor else {
+            continue;
+        };
+        match io.balance(network).await {
+            Ok(balance) if balance < floor => {
+                tracing::error!(
+                    network = %network.name,
+                    %balance,
+                    %floor,
+                    "the gas signer's balance is under its floor"
+                );
+                outcome.under_floor += 1;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    network = %network.name,
+                    error = format_args!("{e:#}"),
+                    "balance read failed"
+                );
+                outcome.errors += 1;
+            }
+        }
+    }
+    outcome
+}
+
+/// The rotations of one tick.
+async fn rotate_with(
     io: &impl Io,
     networks: &[ResolvedNetwork],
     dry_run: bool,
@@ -328,18 +384,7 @@ async fn read_network(
 /// Submit one rotation with the network's gas signer, which also pays the
 /// Notary Fee.
 async fn submit_to(network: &ResolvedNetwork, calldata: Vec<u8>) -> Result<()> {
-    let spec = network.signer.as_deref().with_context(|| {
-        format!(
-            "network '{}' needs a rotation but has no gas signer configured",
-            network.name
-        )
-    })?;
-    let source = SignerSource::from_spec(spec)
-        .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
-    let (wallet, sender) = source
-        .build_wallet(None)
-        .await
-        .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))?;
+    let (wallet, sender) = network.payer().await?;
     let provider = ProviderBuilder::new()
         .wallet(wallet)
         .connect_client(network.client()?);
@@ -449,6 +494,8 @@ fn human_secs(secs: u64) -> String {
 }
 
 #[cfg(test)]
+mod floor;
+#[cfg(test)]
 mod rotation_bound;
 
 #[cfg(test)]
@@ -469,6 +516,7 @@ mod tests {
             rpc_timeout: Duration::from_secs(10),
             signer: signer.map(str::to_string),
             google_jwt_roots: Address::ZERO,
+            balance_floor: None,
         }
     }
 

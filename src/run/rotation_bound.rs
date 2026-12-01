@@ -283,6 +283,10 @@ impl Io for Backends {
         self.rotated_at.borrow_mut().push(now);
         Ok(())
     }
+
+    async fn balance(&self, _network: &ResolvedNetwork) -> Result<U256> {
+        unreachable!("the bound's network sets no floor")
+    }
 }
 
 fn network() -> ResolvedNetwork {
@@ -292,6 +296,7 @@ fn network() -> ResolvedNetwork {
         rpc_timeout: Duration::from_secs(10),
         signer: None,
         google_jwt_roots: Address::ZERO,
+        balance_floor: None,
     }
 }
 
