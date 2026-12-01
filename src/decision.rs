@@ -171,10 +171,10 @@ pub fn key_verdict(trusted_until: Option<u64>, now: u64, threshold: u64) -> KeyV
     }
 }
 
-/// The chain time the drop hold ends, while it holds: `Some(end)` while the
-/// chain's reading, made at `observed_at`, is younger than `hold` at chain
-/// time `now`, and `None` from then on.
-pub fn drop_hold_end(observed_at: u64, now: u64, hold: Duration) -> Option<u64> {
+/// The chain time a hold ends, while it holds: `Some(end)` while a reading
+/// made at `observed_at` is younger than `hold` at chain time `now`, and
+/// `None` from then on.
+pub fn hold_end(observed_at: u64, now: u64, hold: Duration) -> Option<u64> {
     let end = observed_at.saturating_add(hold.as_secs());
     (now < end).then_some(end)
 }
