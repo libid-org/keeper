@@ -39,9 +39,12 @@ use anyhow::{
 use libid_contracts::bindings::ceremony::GoogleJwtRoots;
 
 use crate::{
-    config::DROP_HOLD,
+    config::{
+        DROP_HOLD,
+        ROTATION_CAP,
+    },
     decision::{
-        drop_hold_end,
+        hold_end,
         key_verdict,
         GoogleKey,
         KeyVerdict,
@@ -58,16 +61,29 @@ pub struct RootsReading {
     /// after its grace period instead of at the next renewal.
     pub dropped: Vec<B256>,
     /// The chain time the drop hold ends, while it holds: until then
-    /// `dropped` calls for no rotation.
+    /// `dropped` and `restored` call for no rotation.
     pub held_until: Option<u64>,
+    /// Kids of keys Google publishes that the contract's previous generation
+    /// lists and its current one does not. Restoring one is a swap back,
+    /// which waits for the drop hold like a drop.
+    pub restored: Vec<String>,
+    /// The chain time the rotation cap ends, while it holds: until then
+    /// nothing calls for a rotation.
+    pub capped_until: Option<u64>,
 }
 
 impl RootsReading {
-    /// True when any key justifies a rotation, or Google dropped a key the
-    /// current generation still lists and the hold has passed.
+    /// True outside the rotation cap when any key justifies a rotation, a
+    /// restored key's only once the drop hold has passed, or when Google
+    /// dropped a key the current generation still lists and the hold has
+    /// passed.
     pub fn needs_rotation(&self) -> bool {
-        (self.held_until.is_none() && !self.dropped.is_empty())
-            || self.keys.iter().any(|(_, v)| v.needs_rotation())
+        let held = self.held_until.is_some();
+        self.capped_until.is_none()
+            && ((!held && !self.dropped.is_empty())
+                || self.keys.iter().any(|(kid, v)| {
+                    v.needs_rotation() && !(held && self.restored.contains(kid))
+                }))
     }
 }
 
@@ -104,12 +120,20 @@ pub async fn read_roots<P: Provider>(
             key_verdict(to_expiry(expiry), now, threshold),
         ));
     }
-    let current = contract
+    let generations = contract
         .currentKeys()
         .call()
         .await
-        .context("currentKeys() failed")?
-        .current;
+        .context("currentKeys() failed")?;
+    let (current, previous) = (generations.current, generations.previous);
+    let restored = google_keys
+        .iter()
+        .filter(|key| {
+            previous.moduli.contains(&key.modulus_hash)
+                && !current.moduli.contains(&key.modulus_hash)
+        })
+        .map(|key| key.kid.clone())
+        .collect();
     let dropped = current
         .moduli
         .into_iter()
@@ -118,7 +142,9 @@ pub async fn read_roots<P: Provider>(
     Ok(RootsReading {
         keys,
         dropped,
-        held_until: drop_hold_end(current.observedAt, now, DROP_HOLD),
+        held_until: hold_end(current.observedAt, now, DROP_HOLD),
+        restored,
+        capped_until: hold_end(previous.observedAt, now, ROTATION_CAP),
     })
 }
 
@@ -202,7 +228,8 @@ mod tests {
     use super::*;
 
     const NOW: u64 = 1_700_000_000;
-    const WEEK: u64 = 7 * 24 * 60 * 60;
+    const HOUR: u64 = 60 * 60;
+    const WEEK: u64 = 7 * 24 * HOUR;
 
     fn key(kid: &str, seed: u8) -> GoogleKey {
         GoogleKey {
@@ -211,38 +238,69 @@ mod tests {
         }
     }
 
-    /// `read_roots` over a contract that trusts every one of `google` for a
-    /// month and lists `current` as its current generation, read at
-    /// `observed_at`.
-    async fn reading(
-        google: &[GoogleKey],
-        current: Vec<B256>,
-        observed_at: u64,
-    ) -> RootsReading {
-        let asserter = Asserter::new();
-        for _ in google {
-            let expiry = U256::from(NOW + 4 * WEEK);
-            asserter.push_success(&Bytes::from(
-                trustedHashExpiresAtCall::abi_encode_returns(&expiry),
-            ));
+    /// A `GoogleJwtRoots` holding two generations: it trusts a current key
+    /// for a month and a key only the previous generation lists for an hour.
+    struct Roots {
+        current: Generation,
+        previous: Generation,
+    }
+
+    impl Roots {
+        /// Lists `current`, read at `observed_at`, and no previous generation.
+        fn new(current: Vec<B256>, observed_at: u64) -> Self {
+            Self {
+                current: Generation {
+                    observedAt: observed_at,
+                    moduli: current,
+                },
+                previous: Generation {
+                    observedAt: 0,
+                    moduli: Vec::new(),
+                },
+            }
         }
-        let generations = currentKeysReturn {
-            current: Generation {
+
+        /// The same contract with `previous`, read at `observed_at`, as its
+        /// previous generation.
+        fn after(mut self, previous: Vec<B256>, observed_at: u64) -> Self {
+            self.previous = Generation {
                 observedAt: observed_at,
-                moduli: current,
-            },
-            previous: Generation {
-                observedAt: 0,
-                moduli: Vec::new(),
-            },
-        };
-        asserter.push_success(&Bytes::from(currentKeysCall::abi_encode_returns(
-            &generations,
-        )));
-        let provider = ProviderBuilder::new().connect_mocked_client(asserter);
-        read_roots(&provider, Address::ZERO, google, NOW, WEEK)
-            .await
-            .unwrap()
+                moduli: previous,
+            };
+            self
+        }
+
+        fn trusted_until(&self, modulus: &B256) -> u64 {
+            if self.current.moduli.contains(modulus) {
+                NOW + 4 * WEEK
+            } else if self.previous.moduli.contains(modulus) {
+                NOW + HOUR
+            } else {
+                0
+            }
+        }
+
+        /// `read_roots` of `google` against this contract at `NOW`.
+        async fn read(&self, google: &[GoogleKey]) -> RootsReading {
+            let asserter = Asserter::new();
+            for key in google {
+                let expiry = U256::from(self.trusted_until(&key.modulus_hash));
+                asserter.push_success(&Bytes::from(
+                    trustedHashExpiresAtCall::abi_encode_returns(&expiry),
+                ));
+            }
+            let generations = currentKeysReturn {
+                current: self.current.clone(),
+                previous: self.previous.clone(),
+            };
+            asserter.push_success(&Bytes::from(currentKeysCall::abi_encode_returns(
+                &generations,
+            )));
+            let provider = ProviderBuilder::new().connect_mocked_client(asserter);
+            read_roots(&provider, Address::ZERO, google, NOW, WEEK)
+                .await
+                .unwrap()
+        }
     }
 
     /// Google dropped K2 and still publishes K1, both fresh on chain, and the
@@ -252,11 +310,11 @@ mod tests {
     async fn a_current_key_google_dropped_needs_a_rotation_once_the_hold_passed() {
         let k1 = key("k1", 1);
         let k2 = key("k2", 2);
-        let reading = reading(
-            slice::from_ref(&k1),
+        let reading = Roots::new(
             vec![k1.modulus_hash, k2.modulus_hash],
             NOW - DROP_HOLD.as_secs(),
         )
+        .read(slice::from_ref(&k1))
         .await;
         assert!(reading.needs_rotation(), "{reading:?}");
     }
@@ -267,11 +325,11 @@ mod tests {
     async fn a_current_key_google_dropped_needs_no_rotation_inside_the_hold() {
         let k1 = key("k1", 1);
         let k2 = key("k2", 2);
-        let reading = reading(
-            slice::from_ref(&k1),
+        let reading = Roots::new(
             vec![k1.modulus_hash, k2.modulus_hash],
             NOW - DROP_HOLD.as_secs() + 1,
         )
+        .read(slice::from_ref(&k1))
         .await;
         assert_eq!(reading.dropped, vec![k2.modulus_hash]);
         assert_eq!(reading.held_until, Some(NOW + 1));
@@ -283,8 +341,69 @@ mod tests {
     async fn a_current_generation_matching_google_needs_no_rotation() {
         let google = [key("k1", 1), key("k2", 2)];
         let current = google.iter().map(|key| key.modulus_hash).collect();
-        let reading = reading(&google, current, NOW).await;
+        let reading = Roots::new(current, NOW).read(&google).await;
         assert!(!reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// Google publishes K1, K2 and K3; the chain swapped K1 for K3, so only
+    /// the previous generation lists K1 and its trust is running out.
+    async fn restore_of_k1(current_at: u64) -> RootsReading {
+        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+        Roots::new(vec![k2.modulus_hash, k3.modulus_hash], current_at)
+            .after(
+                vec![k1.modulus_hash, k2.modulus_hash],
+                NOW - ROTATION_CAP.as_secs(),
+            )
+            .read(&[k1, k2, k3])
+            .await
+    }
+
+    /// The swap is a second inside the hold: a backend that still lacks K1 may
+    /// have served the reading, so restoring K1 waits as a drop does.
+    #[tokio::test]
+    async fn a_restored_key_needs_no_rotation_inside_the_hold() {
+        let reading = restore_of_k1(NOW - DROP_HOLD.as_secs() + 1).await;
+        assert_eq!(reading.restored, vec!["k1".to_string()]);
+        assert_eq!(reading.held_until, Some(NOW + 1));
+        assert!(!reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// The swap is as old as the hold: K1's running-out trust calls for the
+    /// rotation that restores it.
+    #[tokio::test]
+    async fn a_restored_key_needs_a_rotation_once_the_hold_passed() {
+        let reading = restore_of_k1(NOW - DROP_HOLD.as_secs()).await;
+        assert!(reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// Google dropped K2 and the hold has passed; the generation before the
+    /// chain's reading was read at `previous_at`.
+    async fn drop_after_two_rotations(previous_at: u64) -> RootsReading {
+        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+        Roots::new(
+            vec![k1.modulus_hash, k2.modulus_hash],
+            NOW - DROP_HOLD.as_secs(),
+        )
+        .after(vec![k3.modulus_hash], previous_at)
+        .read(slice::from_ref(&k1))
+        .await
+    }
+
+    /// That generation is a second younger than the cap: two rotations
+    /// already landed inside it, so no third.
+    #[tokio::test]
+    async fn a_drop_needs_no_rotation_inside_the_cap() {
+        let reading = drop_after_two_rotations(NOW - ROTATION_CAP.as_secs() + 1).await;
+        assert_eq!(reading.capped_until, Some(NOW + 1));
+        assert!(!reading.needs_rotation(), "{reading:?}");
+    }
+
+    /// The same drop once the cap has passed.
+    #[tokio::test]
+    async fn a_drop_needs_a_rotation_once_the_cap_passed() {
+        let reading = drop_after_two_rotations(NOW - ROTATION_CAP.as_secs()).await;
+        assert_eq!(reading.capped_until, None);
+        assert!(reading.needs_rotation(), "{reading:?}");
     }
 
     /// Both halves of the record land in the corresponding ABI slot,

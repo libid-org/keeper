@@ -194,6 +194,25 @@ async fn tick_with(
                         ),
                     }
                 }
+                if let Some(held_until) = reading.held_until {
+                    for kid in &reading.restored {
+                        tracing::info!(
+                            network = %network.name,
+                            contract = %contract,
+                            kid = %kid,
+                            held_until,
+                            "Google publishes this previous key again; its restore is held"
+                        );
+                    }
+                }
+                if let Some(capped_until) = reading.capped_until {
+                    tracing::info!(
+                        network = %network.name,
+                        contract = %contract,
+                        capped_until,
+                        "two rotations inside the cap; no rotation until it ends"
+                    );
+                }
                 if reading.needs_rotation() {
                     outcome.rotations_needed += 1;
                     for (kid, verdict) in &reading.keys {
@@ -379,6 +398,20 @@ pub async fn status(config: &KeeperConfig, networks: &[ResolvedNetwork]) -> Resu
                         ),
                         None => println!("{:<16} {modulus} dropped by Google", network.name),
                     }
+                }
+                if let Some(held_until) = reading.held_until {
+                    for kid in &reading.restored {
+                        println!(
+                            "{:<16} {kid} published again, restore held until {held_until}",
+                            network.name
+                        );
+                    }
+                }
+                if let Some(capped_until) = reading.capped_until {
+                    println!(
+                        "{:<16} two rotations inside the cap, none until {capped_until}",
+                        network.name
+                    );
                 }
                 println!(
                     "{:<16} {} => {}",

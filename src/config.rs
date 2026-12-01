@@ -54,6 +54,13 @@ const DEFAULT_RENEWAL_THRESHOLD_SECS: u64 = 7 * 24 * 60 * 60;
 /// hold caps the drops a disagreement can buy at one per this many seconds.
 pub const DROP_HOLD: Duration = Duration::from_secs(6 * 60 * 60);
 
+/// How old the generation before the chain's reading must be before the
+/// keeper pays for another rotation, so a disagreement between Google's
+/// backends buys at most two rotations per hold. 7 h is `DROP_HOLD` plus
+/// the contract's 1 h `FRESHNESS_WINDOW`, the most a reading can land after
+/// it was made.
+pub const ROTATION_CAP: Duration = Duration::from_secs(7 * 60 * 60);
+
 /// The parsed `keeper.toml`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
