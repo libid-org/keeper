@@ -4,8 +4,14 @@
 use std::time::Duration;
 
 use alloy::{
-    primitives::Address,
-    providers::ProviderBuilder,
+    primitives::{
+        Address,
+        U256,
+    },
+    providers::{
+        Provider,
+        ProviderBuilder,
+    },
 };
 use anyhow::{
     bail,
@@ -28,7 +34,10 @@ use crate::{
         KeyVerdict,
         LiveKeys,
     },
-    jwks::Issuer,
+    jwks::{
+        Issuer,
+        NotarizedJwks,
+    },
     proof::ProofSource,
 };
 
@@ -44,12 +53,15 @@ pub struct TickOutcome {
     /// Errors encountered (an erroring issuer or network never blocks the
     /// others).
     pub errors: usize,
+    /// Networks whose gas signer holds less than the network's floor.
+    pub under_floor: usize,
 }
 
 impl TickOutcome {
-    /// True when everything the tick attempted succeeded.
+    /// True when everything the tick attempted succeeded and every gas
+    /// signer holds its network's floor.
     pub fn is_success(&self) -> bool {
-        self.errors == 0
+        self.errors == 0 && self.under_floor == 0
     }
 }
 
@@ -134,18 +146,7 @@ impl Target<'_> {
     /// the Notary Fee.
     async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
         let network = self.network;
-        let spec = network.signer.as_deref().with_context(|| {
-            format!(
-                "network '{}' needs a rotation but has no gas signer configured",
-                network.name
-            )
-        })?;
-        let source = SignerSource::from_spec(spec)
-            .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
-        let (wallet, sender) = source
-            .build_wallet(None)
-            .await
-            .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))?;
+        let (wallet, sender) = network.payer().await?;
         let provider = ProviderBuilder::new()
             .wallet(wallet)
             .connect_client(network.client()?);
@@ -182,9 +183,67 @@ fn targets(networks: &[ResolvedNetwork], issuer: Issuer) -> Vec<Target<'_>> {
         .collect()
 }
 
+/// What a tick reads and sends: an issuer's live set, each roots contract,
+/// one notarized reading per issuer and the rotations.
+trait Io {
+    /// `issuer`'s live key set, over plain HTTPS.
+    async fn poll(&self, issuer: Issuer) -> Result<LiveKeys>;
+    /// One roots contract, classified against `live`.
+    async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading>;
+    /// One notarized reading of the endpoint `poll` reads.
+    async fn notarize(&self, issuer: Issuer) -> Result<NotarizedJwks>;
+    /// One `rotate` on `target`, with the Notary Fee attached.
+    async fn submit(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()>;
+    /// The balance of `network`'s gas signer.
+    async fn balance(&self, network: &ResolvedNetwork) -> Result<U256>;
+}
+
+/// Each issuer's endpoint, each network's RPC and the configured notary.
+struct Live<'a> {
+    config: &'a KeeperConfig,
+}
+
+impl Io for Live<'_> {
+    async fn poll(&self, issuer: Issuer) -> Result<LiveKeys> {
+        fetch_keys(issuer).await
+    }
+
+    async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
+        target.read(self.config, live).await
+    }
+
+    async fn notarize(&self, issuer: Issuer) -> Result<NotarizedJwks> {
+        ProofSource::from_config(self.config)?.obtain(issuer).await
+    }
+
+    async fn submit(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
+        target.submit(calldata).await
+    }
+
+    async fn balance(&self, network: &ResolvedNetwork) -> Result<U256> {
+        let (_, payer) = network.payer().await?;
+        let provider = ProviderBuilder::new().connect_client(network.client()?);
+        provider
+            .get_balance(payer)
+            .await
+            .with_context(|| format!("reading the balance of {payer}"))
+    }
+}
+
 /// One pass over every issuer and network.
 pub async fn tick(
     config: &KeeperConfig,
+    networks: &[ResolvedNetwork],
+    dry_run: bool,
+) -> TickOutcome {
+    tick_with(&Live { config }, networks, dry_run).await
+}
+
+/// [`tick`] over the sources `io` names: every issuer's rotations, then each
+/// network's floor, so a low balance never stops a rotation it can still pay
+/// for.
+async fn tick_with(
+    io: &impl Io,
     networks: &[ResolvedNetwork],
     dry_run: bool,
 ) -> TickOutcome {
@@ -192,24 +251,49 @@ pub async fn tick(
     for issuer in Issuer::ALL {
         let targets = targets(networks, issuer);
         if !targets.is_empty() {
-            tick_issuer(config, issuer, &targets, dry_run, &mut outcome).await;
+            rotate_with(io, issuer, &targets, dry_run, &mut outcome).await;
+        }
+    }
+    for network in networks {
+        let Some(floor) = network.balance_floor else {
+            continue;
+        };
+        match io.balance(network).await {
+            Ok(balance) if balance < floor => {
+                tracing::error!(
+                    network = %network.name,
+                    %balance,
+                    %floor,
+                    "the gas signer's balance is under its floor"
+                );
+                outcome.under_floor += 1;
+            }
+            Ok(_) => {}
+            Err(e) => {
+                tracing::warn!(
+                    network = %network.name,
+                    error = format_args!("{e:#}"),
+                    "balance read failed"
+                );
+                outcome.errors += 1;
+            }
         }
     }
     outcome
 }
 
-/// One issuer's pass. Decisions come first for ALL its contracts, so a
+/// One issuer's rotations. Decisions come first for ALL its contracts, so a
 /// single notarized reading (obtained at most once per tick) serves every
 /// contract that needs it — the record is valid anywhere the notary is
 /// trusted, by design.
-async fn tick_issuer(
-    config: &KeeperConfig,
+async fn rotate_with(
+    io: &impl Io,
     issuer: Issuer,
     targets: &[Target<'_>],
     dry_run: bool,
     outcome: &mut TickOutcome,
 ) {
-    let live = match fetch_keys(issuer).await {
+    let live = match io.poll(issuer).await {
         Ok(live) => live,
         Err(e) => {
             tracing::warn!(
@@ -231,9 +315,49 @@ async fn tick_issuer(
     let mut needy: Vec<&Target> = Vec::new();
     for target in targets {
         let (network, contract) = (&target.network.name, target.contract);
-        match target.read(config, &live).await {
+        match io.read(target, &live).await {
             Ok(reading) => {
                 outcome.contracts_read += 1;
+                for modulus in &reading.dropped {
+                    match reading.held_until {
+                        Some(held_until) => tracing::info!(
+                            network = %network,
+                            issuer = %issuer,
+                            contract = %contract,
+                            modulus = %modulus,
+                            held_until,
+                            "the issuer no longer publishes this current key; its rotation is held"
+                        ),
+                        None => tracing::info!(
+                            network = %network,
+                            issuer = %issuer,
+                            contract = %contract,
+                            modulus = %modulus,
+                            "rotation required: the issuer no longer publishes this current key"
+                        ),
+                    }
+                }
+                if let Some(held_until) = reading.restore_held_until {
+                    for kid in &reading.restored {
+                        tracing::info!(
+                            network = %network,
+                            issuer = %issuer,
+                            contract = %contract,
+                            kid = %kid,
+                            held_until,
+                            "the issuer publishes this previous key again; its restore is held"
+                        );
+                    }
+                }
+                if let Some(capped_until) = reading.capped_until {
+                    tracing::info!(
+                        network = %network,
+                        issuer = %issuer,
+                        contract = %contract,
+                        capped_until,
+                        "two readings inside the cap; no rotation until it ends"
+                    );
+                }
                 if reading.needs_rotation() {
                     outcome.rotations_needed += 1;
                     for (kid, verdict) in &reading.keys {
@@ -276,19 +400,8 @@ async fn tick_issuer(
     }
 
     // ── notarize once ───────────────────────────────────────────────────────
-    let source = match ProofSource::from_config(config) {
-        Ok(source) => source,
-        Err(e) => {
-            tracing::warn!(
-                error = format_args!("{e:#}"),
-                "cannot obtain a notarized reading"
-            );
-            outcome.errors += 1;
-            return;
-        }
-    };
-    let session = match source.obtain(issuer).await {
-        Ok(session) => session,
+    let reading = match io.notarize(issuer).await {
+        Ok(reading) => reading,
         Err(e) => {
             tracing::warn!(
                 issuer = %issuer,
@@ -299,11 +412,36 @@ async fn tick_issuer(
             return;
         }
     };
-    let calldata = chain::rotate_calldata(&session);
+    // While the issuer's backends disagree, the poll and the session can see
+    // two sets. A rotation is paid only with a reading of the set it was
+    // decided on: a restore read from the lagging backend would refresh the
+    // dropped set and leave the restored key where it was, at a fee per tick.
+    match decision::parse_jwks(&reading.body) {
+        Ok(notarized) if decision::same_moduli(&notarized.keys, &live.keys) => {}
+        Ok(notarized) => {
+            tracing::warn!(
+                issuer = %issuer,
+                polled = ?live.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
+                notarized = ?notarized.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
+                "the notarized reading lists another key set than the poll; submitting nothing this tick"
+            );
+            return;
+        }
+        Err(e) => {
+            tracing::warn!(
+                issuer = %issuer,
+                error = format_args!("{e:#}"),
+                "the notarized JWKS body does not parse; submitting nothing this tick"
+            );
+            outcome.errors += 1;
+            return;
+        }
+    }
+    let calldata = chain::rotate_calldata(&reading.session);
 
     // ── submit ──────────────────────────────────────────────────────────────
     for target in needy {
-        match target.submit(calldata.clone()).await {
+        match io.submit(target, calldata.clone()).await {
             Ok(()) => outcome.rotations_submitted += 1,
             Err(e) => {
                 tracing::warn!(
@@ -362,6 +500,32 @@ pub async fn status(config: &KeeperConfig, networks: &[ResolvedNetwork]) -> Resu
                             verdict.label()
                         );
                     }
+                    for modulus in &reading.dropped {
+                        match reading.held_until {
+                            Some(held_until) => println!(
+                                "{:<10} {:<16} {modulus} dropped by the issuer, rotation held until {held_until}",
+                                issuer, network.name
+                            ),
+                            None => println!(
+                                "{:<10} {:<16} {modulus} dropped by the issuer",
+                                issuer, network.name
+                            ),
+                        }
+                    }
+                    if let Some(held_until) = reading.restore_held_until {
+                        for kid in &reading.restored {
+                            println!(
+                                "{:<10} {:<16} {kid} published again, restore held until {held_until}",
+                                issuer, network.name
+                            );
+                        }
+                    }
+                    if let Some(capped_until) = reading.capped_until {
+                        println!(
+                            "{:<10} {:<16} two readings inside the cap, none until {capped_until}",
+                            issuer, network.name
+                        );
+                    }
                     println!(
                         "{:<10} {:<16} {} => {}",
                         issuer,
@@ -400,6 +564,11 @@ fn human_secs(secs: u64) -> String {
 }
 
 #[cfg(test)]
+mod floor;
+#[cfg(test)]
+mod rotation_bound;
+
+#[cfg(test)]
 mod tests {
     use std::time::Duration;
 
@@ -416,6 +585,7 @@ mod tests {
             signer: signer.map(str::to_string),
             google_jwt_roots: Some(Address::ZERO),
             telegram_jwt_roots: None,
+            balance_floor: None,
         }
     }
 

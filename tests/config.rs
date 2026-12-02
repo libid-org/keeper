@@ -7,6 +7,7 @@ use std::{
     time::Duration,
 };
 
+use alloy::primitives::U256;
 use keeper::{
     config::KeeperConfig,
     jwks::Issuer,
@@ -435,8 +436,54 @@ fn network_file_entry_refuses_name_and_roots_addresses() {
         let err = KeeperConfig::load(&path).unwrap_err();
         let message = format!("{err:#}");
         assert!(
-            message.contains("only `rpc_url` and `signer` may accompany `network_file`"),
+            message.contains(
+                "only `rpc_url`, `signer` and `balance_floor` may accompany `network_file`"
+            ),
             "{field}: {message}"
         );
     }
+}
+
+/// A balance floor reads in wei from a string, beside `network_file` as on an
+/// inline entry: Monad's floor, 184 MON, is past TOML's 2^63 integers.
+#[test]
+fn a_balance_floor_reads_wei_past_toml_integers() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("local-dev.toml"), LOCAL_DEV).unwrap();
+    let path = write_keeper_toml(
+        dir.path(),
+        &format!(
+            "signer = \"{}\"\n\
+             [[networks]]\n\
+             network_file = \"local-dev.toml\"\n\
+             balance_floor = \"184000000000000000000\"\n",
+            "ab".repeat(32)
+        ),
+    );
+    let (_, networks) = KeeperConfig::load(&path).unwrap();
+    assert_eq!(
+        networks[0].balance_floor,
+        Some(U256::from(184_000_000_000_000_000_000_u128))
+    );
+}
+
+/// A floor on a network without a gas signer bounds no balance, and is
+/// refused at load.
+#[test]
+fn a_balance_floor_needs_a_gas_signer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = write_keeper_toml(
+        dir.path(),
+        "[[networks]]\n\
+         name = \"n\"\n\
+         rpc_url = \"http://127.0.0.1:1\"\n\
+         google_jwt_roots = \"0x69cc7c69b39ada71ce908d432868d5ef9a6a6d0e\"\n\
+         balance_floor = \"1\"\n",
+    );
+    let err = KeeperConfig::load(&path).unwrap_err();
+    let message = format!("{err:#}");
+    assert!(
+        message.contains("network 'n' sets `balance_floor` but no gas signer"),
+        "{message}"
+    );
 }

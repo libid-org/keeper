@@ -25,7 +25,11 @@ use std::{
 };
 
 use alloy::{
-    primitives::Address,
+    network::EthereumWallet,
+    primitives::{
+        Address,
+        U256,
+    },
     rpc::client::RpcClient,
 };
 use anyhow::{
@@ -33,6 +37,7 @@ use anyhow::{
     Context,
     Result,
 };
+use libid_signer::SignerSource;
 use serde::Deserialize;
 use toml::de;
 
@@ -52,6 +57,23 @@ const DEFAULT_POLL_INTERVAL_SECS: u64 = 60 * 60;
 /// Default renewal threshold: rotate when a trusted key expires within seven
 /// days. Matches the rotation listener this keeper replaces.
 const DEFAULT_RENEWAL_THRESHOLD_SECS: u64 = 7 * 24 * 60 * 60;
+
+/// How old the chain's reading must be before a key the issuer dropped calls
+/// for a rotation. An issuer's backends can disagree on the set for a while;
+/// the hold caps the drops a disagreement can buy at one per this many seconds.
+pub const DROP_HOLD: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// How long a roots contract (`JwtRootsBase`) trusts a key only its previous
+/// generation lists, from the rotation that moved it there: the contract's
+/// `PREVIOUS_GRACE`.
+pub const PREVIOUS_GRACE: Duration = Duration::from_secs(2 * 60 * 60);
+
+/// How old the generation before the chain's reading must be before the
+/// keeper pays for another rotation, so a disagreement between an issuer's
+/// backends buys at most two readings per hold. 7 h is `DROP_HOLD` plus
+/// the contract's 1 h `FRESHNESS_WINDOW`, the most a reading can land after
+/// it was made.
+pub const ROTATION_CAP: Duration = Duration::from_secs(7 * 60 * 60);
 
 /// The parsed `keeper.toml`.
 #[derive(Debug, Clone, Deserialize)]
@@ -122,6 +144,11 @@ pub struct NetworkEntry {
     /// Per-network gas signer spec, overriding the global `signer`.
     #[serde(default)]
     pub signer: Option<String>,
+    /// The signer's balance, in wei, under which a tick fails once its work
+    /// is done (`"28600000000000000"`). A string: TOML integers stop at
+    /// 2^63, under some native tokens' floors.
+    #[serde(default)]
+    pub balance_floor: Option<U256>,
 }
 
 /// A network after resolution: its roots contracts known, their addresses
@@ -145,6 +172,8 @@ pub struct ResolvedNetwork {
     pub google_jwt_roots: Option<Address>,
     /// The `TelegramJwtRoots` proxy on this network.
     pub telegram_jwt_roots: Option<Address>,
+    /// The signer's balance, in wei, under which a tick fails.
+    pub balance_floor: Option<U256>,
 }
 
 /// A TOML document that does not parse, placed by line and column without the
@@ -240,8 +269,8 @@ impl NetworkEntry {
                     bail!(
                         "network entry referencing '{}' also sets `name` or a roots \
                          address — the chain-configurations file is the source of \
-                         truth for them; only `rpc_url` and `signer` may accompany \
-                         `network_file`",
+                         truth for them; only `rpc_url`, `signer` and \
+                         `balance_floor` may accompany `network_file`",
                         file.display()
                     );
                 }
@@ -303,6 +332,9 @@ impl NetworkEntry {
                  telegram_jwt_roots, or reference a network file with one deployed)"
             );
         }
+        if self.balance_floor.is_some() && signer.is_none() {
+            bail!("network '{name}' sets `balance_floor` but no gas signer whose balance it bounds");
+        }
         Ok(ResolvedNetwork {
             name,
             rpc_url,
@@ -310,6 +342,7 @@ impl NetworkEntry {
             signer,
             google_jwt_roots,
             telegram_jwt_roots,
+            balance_floor: self.balance_floor,
         })
     }
 }
@@ -326,6 +359,20 @@ impl ResolvedNetwork {
     /// A client for this network's endpoint, bounded by its `rpc_timeout`.
     pub fn client(&self) -> reqwest::Result<RpcClient> {
         self.rpc_url.client(self.rpc_timeout)
+    }
+
+    /// The gas signer's wallet and address: it pays the gas and the Notary
+    /// Fee of every rotation on this network.
+    pub async fn payer(&self) -> Result<(EthereumWallet, Address)> {
+        let spec = self.signer.as_deref().with_context(|| {
+            format!("network '{}' has no gas signer configured", self.name)
+        })?;
+        let source = SignerSource::from_spec(spec)
+            .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
+        source
+            .build_wallet(None)
+            .await
+            .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))
     }
 }
 

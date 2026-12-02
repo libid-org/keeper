@@ -1,16 +1,17 @@
-//! Obtaining a [`NotarizedSession`] — the notarized reading of an issuer's JWKS:
+//! Obtaining a [`NotarizedJwks`] — the notarized reading of an issuer's JWKS:
 //! an MPC-TLS session against a running libid notary's TCP wire port, driven
 //! by this crate's own prover-side helpers
 //! ([`crate::jwks::prover::notarize_jwks`]). What comes back is the
 //! platform-ceremonies section 4.1 bytes and the notary's signature over
-//! them — exactly what the roots contract's `rotate` takes.
+//! them — exactly what the roots contract's `rotate` takes — and the JWKS
+//! body they reveal.
 
 use std::time::Duration;
 
 use crate::jwks::{
     self,
     Issuer,
-    NotarizedSession,
+    NotarizedJwks,
 };
 use anyhow::{
     bail,
@@ -56,19 +57,20 @@ impl ProofSource {
         );
     }
 
-    /// Obtain one notarized reading of `issuer`'s JWKS, in a new session
-    /// while the reply comes back encoded or a session times out.
-    pub async fn obtain(&self, issuer: Issuer) -> Result<NotarizedSession> {
+    /// Obtain one notarized reading of `issuer`'s JWKS, with the body it
+    /// reveals, in a new session while the reply comes back encoded or a
+    /// session times out.
+    pub async fn obtain(&self, issuer: Issuer) -> Result<NotarizedJwks> {
         let Self::Notary(addr) = self;
         for attempt in 1..=ATTEMPTS {
             tracing::info!(notary = %addr, issuer = %issuer, attempt, "starting MPC-TLS JWKS notarization");
-            if let Some(session) = read_once(addr, issuer, SESSION_TIMEOUT).await? {
+            if let Some(reading) = read_once(addr, issuer, SESSION_TIMEOUT).await? {
                 tracing::info!(
                     issuer = %issuer,
-                    attested_bytes = session.attested_data.len(),
+                    attested_bytes = reading.session.attested_data.len(),
                     "notary signed the JWKS reading"
                 );
-                return Ok(session);
+                return Ok(reading);
             }
         }
         bail!("{issuer}'s reading failed {ATTEMPTS} times in a row, encoded or timed out")
@@ -81,19 +83,19 @@ async fn read_once(
     addr: &str,
     issuer: Issuer,
     deadline: Duration,
-) -> Result<Option<NotarizedSession>> {
-    let session = async {
+) -> Result<Option<NotarizedJwks>> {
+    let reading = async {
         let socket = TcpStream::connect(addr)
             .await
             .with_context(|| format!("connecting to notary at {addr}"))?;
         anyhow::Ok(jwks::prover::notarize_jwks(issuer, socket).await)
     };
-    let Ok(connected) = tokio::time::timeout(deadline, session).await else {
+    let Ok(connected) = tokio::time::timeout(deadline, reading).await else {
         tracing::warn!(issuer = %issuer, ?deadline, "session timed out, reading again");
         return Ok(None);
     };
     match connected? {
-        Ok(session) => Ok(Some(session)),
+        Ok(reading) => Ok(Some(reading)),
         Err(jwks::Error::Encoded) => {
             tracing::warn!(issuer = %issuer, "reply was encoded, reading again");
             Ok(None)
