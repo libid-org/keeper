@@ -18,7 +18,8 @@ are described in `Dockerfile`.
 ## End-to-end test
 
 The real rotation path: the published notary image, the contract stack
-`libid-deploy` lays down on anvil, and Google's live key set. `compose.yaml`
+`libid-deploy` lays down on anvil, and the live key set of every issuer
+the network file names (Google, Telegram). `compose.yaml`
 is the stack; the test runs on the host and reads `e2e/local-dev.toml`,
 chain-configurations' published network file unmodified, through the
 keeper's own `network_file`. That file names the chain by its compose
@@ -26,7 +27,7 @@ service name, so the test's entry sets `rpc_url` to the port compose
 publishes on the host.
 
 Needs Docker with Compose v2.7 or later (`up --wait` over a one-shot
-service), a Rust toolchain, and network to Google.
+service), a Rust toolchain, and network to the issuers' key endpoints.
 
 ```sh
 docker compose up -d --wait --build
