@@ -566,6 +566,8 @@ fn human_secs(secs: u64) -> String {
 #[cfg(test)]
 mod floor;
 #[cfg(test)]
+mod issuers;
+#[cfg(test)]
 mod rotation_bound;
 
 #[cfg(test)]
