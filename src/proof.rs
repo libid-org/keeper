@@ -79,7 +79,7 @@ impl ProofSource {
 
 /// One session, bounded by `deadline`. `None` when the reply came back
 /// encoded or the session ran out of time, which another session may not.
-async fn read_once(
+pub async fn read_once(
     addr: &str,
     issuer: Issuer,
     deadline: Duration,
@@ -101,54 +101,5 @@ async fn read_once(
             Ok(None)
         }
         Err(e) => Err(e).context("MPC-TLS JWKS notarization failed"),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn base_config() -> KeeperConfig {
-        toml::from_str("").unwrap()
-    }
-
-    #[test]
-    fn notary_url_accepts_tcp_scheme_and_bare_host_port() {
-        for url in ["tcp://127.0.0.1:7047", "127.0.0.1:7047"] {
-            let config = KeeperConfig {
-                notary_url: Some(url.into()),
-                ..base_config()
-            };
-            let ProofSource::Notary(addr) = ProofSource::from_config(&config).unwrap();
-            assert_eq!(addr, "127.0.0.1:7047");
-        }
-    }
-
-    #[test]
-    fn notary_url_without_port_is_rejected() {
-        let config = KeeperConfig {
-            notary_url: Some("tcp://localhost".into()),
-            ..base_config()
-        };
-        assert!(ProofSource::from_config(&config).is_err());
-    }
-
-    #[test]
-    fn missing_proof_source_is_an_error() {
-        assert!(ProofSource::from_config(&base_config()).is_err());
-    }
-
-    /// A notary that accepts and never answers costs one attempt, not the
-    /// tick.
-    #[tokio::test]
-    async fn a_silent_notary_times_the_session_out() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-        tokio::spawn(async move {
-            let _held = listener.accept().await;
-            tokio::time::sleep(Duration::from_secs(10)).await;
-        });
-        let read = read_once(&addr, Issuer::Telegram, Duration::from_millis(200));
-        assert!(read.await.unwrap().is_none());
     }
 }

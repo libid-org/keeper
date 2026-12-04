@@ -3804,6 +3804,7 @@ dependencies = [
  "clap",
  "hex",
  "humantime-serde",
+ "keeper",
  "libid-contracts",
  "libid-crypto",
  "libid-signer",

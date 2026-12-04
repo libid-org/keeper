@@ -40,7 +40,7 @@ pub(crate) struct Bounded<S> {
 /// The error of a call the endpoint left unanswered past the limit.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 #[error("no answer within {0:?}")]
-pub(crate) struct Unanswered(pub(crate) Duration);
+pub struct Unanswered(pub Duration);
 
 impl<S> Layer<S> for Deadline {
     type Service = Bounded<S>;

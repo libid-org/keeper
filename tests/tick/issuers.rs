@@ -15,12 +15,8 @@ use alloy::primitives::{
 };
 use anyhow::Result;
 
-use super::{
-    rotation_bound::body,
-    Io,
-    Target,
-};
-use crate::{
+use crate::rotation_bound::body;
+use keeper::{
     chain::RootsReading,
     config::ResolvedNetwork,
     decision::{
@@ -31,6 +27,10 @@ use crate::{
         Issuer,
         NotarizedJwks,
         NotarizedSession,
+    },
+    run::{
+        Io,
+        Target,
     },
 };
 
@@ -46,8 +46,13 @@ struct Both {
     balance_reads: Cell<usize>,
 }
 
-impl Issuer {
+/// The key set each issuer's poll reads.
+trait Polled {
     /// The set the poll reads.
+    fn polled(self) -> &'static [u8];
+}
+
+impl Polled for Issuer {
     fn polled(self) -> &'static [u8] {
         match self {
             Issuer::Google => &[1],
