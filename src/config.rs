@@ -44,6 +44,7 @@ use toml::de;
 use crate::{
     jwks::Issuer,
     rpc::RpcUrl,
+    run::Keeper,
 };
 
 /// Default RPC timeout: a node answers a read in well under a second, so a
@@ -218,7 +219,7 @@ impl TomlError {
 impl KeeperConfig {
     /// Load and validate a keeper.toml. `path`'s parent directory anchors
     /// relative `network_file` references.
-    pub fn load(path: &Path) -> Result<(Self, Vec<ResolvedNetwork>)> {
+    pub fn load(path: &Path) -> Result<Keeper> {
         let text = std::fs::read_to_string(path)
             .with_context(|| format!("reading {}", path.display()))?;
         let config: Self = toml::from_str(&text)
@@ -226,7 +227,7 @@ impl KeeperConfig {
             .with_context(|| format!("parsing {}", path.display()))?;
         let base = path.parent().unwrap_or_else(|| Path::new("."));
         let networks = config.resolve_networks(base)?;
-        Ok((config, networks))
+        Ok(Keeper { config, networks })
     }
 
     /// Resolve every `[[networks]]` entry against `base` (the directory the

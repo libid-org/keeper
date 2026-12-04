@@ -21,7 +21,6 @@ use base64::{
 };
 
 use super::{
-    tick_with,
     Io,
     Target,
     TickOutcome,
@@ -30,7 +29,6 @@ use crate::{
     chain::RootsReading,
     config::ResolvedNetwork,
     decision::{
-        self,
         Jwk,
         Jwks,
         KeyVerdict,
@@ -75,7 +73,7 @@ impl Payer {
             telegram_jwt_roots: None,
             balance_floor: floor,
         };
-        tick_with(self, &[network], false).await
+        Io::tick(self, &[network], false).await
     }
 }
 
@@ -92,7 +90,7 @@ fn body() -> Vec<u8> {
 
 impl Io for Payer {
     async fn poll(&self, _issuer: Issuer) -> Result<LiveKeys> {
-        decision::parse_jwks(&body())
+        LiveKeys::try_from(&body()[..])
     }
 
     async fn read(&self, _target: &Target<'_>, _live: &LiveKeys) -> Result<RootsReading> {

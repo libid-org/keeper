@@ -17,7 +17,7 @@
 //! because a hidden range is where a second `Host` header or a decoy `"keys"`
 //! member would live.
 //!
-//! The entry point is [`prover::notarize_jwks`]: it runs the MPC-TLS prover
+//! The entry point is [`Issuer::notarize`]: it runs the MPC-TLS prover
 //! against a live notary over any async socket and reads the record back.
 
 /// The record as the notary hands it back: the platform-ceremonies
@@ -133,6 +133,43 @@ impl Issuer {
     pub fn url(self) -> String {
         format!("https://{}{}", self.host(), self.path())
     }
+
+    /// The request the reading sends.
+    ///
+    /// The URI is absolute because `prover_generic` derives the server to reach
+    /// from it; on the wire the request-target is origin-form (`prover_generic`
+    /// rewrites it before sending), so the transcript's first line is the one the
+    /// contract pins. hyper writes header names in lowercase, in the order they
+    /// were set, and adds none of its own to a bodiless `GET`, so the sent
+    /// transcript is exactly:
+    ///
+    /// ```text
+    /// GET <path> HTTP/1.1\r\n
+    /// host: <host>\r\n
+    /// connection: close\r\n
+    /// accept: application/json\r\n
+    /// user-agent: <user_agent>\r\n
+    /// \r\n
+    /// ```
+    ///
+    /// `connection: close` makes the server delimit the response, so the prover
+    /// reads to EOF and the transcript ends where the body does.
+    pub(crate) fn request(
+        self,
+        user_agent: &str,
+    ) -> Result<HttpRequest<HttpBody<Bytes>>> {
+        HttpRequest::builder()
+            .method("GET")
+            .uri(self.url())
+            .header("Host", self.host())
+            .header("Connection", "close")
+            .header("Accept", "application/json")
+            .header("User-Agent", user_agent)
+            .body(HttpBody::new(Bytes::new()))
+            .map_err(|e| Error::Jwks {
+                detail: format!("request build: {e}"),
+            })
+    }
 }
 
 impl std::fmt::Display for Issuer {
@@ -179,63 +216,33 @@ fn is_encoded(recv: &[u8]) -> bool {
     })
 }
 
-/// The request the reading sends.
-///
-/// The URI is absolute because `prover_generic` derives the server to reach
-/// from it; on the wire the request-target is origin-form (`prover_generic`
-/// rewrites it before sending), so the transcript's first line is the one the
-/// contract pins. hyper writes header names in lowercase, in the order they
-/// were set, and adds none of its own to a bodiless `GET`, so the sent
-/// transcript is exactly:
-///
-/// ```text
-/// GET <path> HTTP/1.1\r\n
-/// host: <host>\r\n
-/// connection: close\r\n
-/// accept: application/json\r\n
-/// user-agent: <user_agent>\r\n
-/// \r\n
-/// ```
-///
-/// `connection: close` makes the server delimit the response, so the prover
-/// reads to EOF and the transcript ends where the body does.
-pub(crate) fn request(
-    issuer: Issuer,
-    user_agent: &str,
-) -> Result<HttpRequest<HttpBody<Bytes>>> {
-    HttpRequest::builder()
-        .method("GET")
-        .uri(issuer.url())
-        .header("Host", issuer.host())
-        .header("Connection", "close")
-        .header("Accept", "application/json")
-        .header("User-Agent", user_agent)
-        .body(HttpBody::new(Bytes::new()))
-        .map_err(|e| Error::Jwks {
-            detail: format!("request build: {e}"),
-        })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The contract's coverage rule: reveals and commitments account for every
-    /// byte of the direction exactly, no gap and no overlap.
-    fn assert_tiles(layout: &Layout, length: usize) {
-        let mut spans: Vec<_> = layout
-            .reveal
-            .iter()
-            .chain(layout.commit.iter())
-            .cloned()
-            .collect();
-        spans.sort_by_key(|range| range.start);
-        let mut at = 0;
-        for range in spans {
-            assert_eq!(range.start, at, "gap or overlap before {}", range.start);
-            at = range.end;
+    /// The contract's coverage rule on a layout.
+    trait Tiles {
+        /// Reveals and commitments account for every byte of the direction
+        /// exactly, no gap and no overlap.
+        fn assert_tiles(&self, length: usize);
+    }
+
+    impl Tiles for Layout {
+        fn assert_tiles(&self, length: usize) {
+            let mut spans: Vec<_> = self
+                .reveal
+                .iter()
+                .chain(self.commit.iter())
+                .cloned()
+                .collect();
+            spans.sort_by_key(|range| range.start);
+            let mut at = 0;
+            for range in spans {
+                assert_eq!(range.start, at, "gap or overlap before {}", range.start);
+                at = range.end;
+            }
+            assert_eq!(at, length, "the spans do not reach the transcript end");
         }
-        assert_eq!(at, length, "the spans do not reach the transcript end");
     }
 
     #[test]
@@ -253,8 +260,8 @@ mod tests {
             r.commit.is_empty(),
             "a commitment would hide response bytes"
         );
-        assert_tiles(&s, sent.len());
-        assert_tiles(&r, recv.len());
+        s.assert_tiles(sent.len());
+        r.assert_tiles(recv.len());
     }
 
     /// An encoded reply, as Telegram sends some even unasked. The contract
@@ -281,7 +288,7 @@ mod tests {
     #[test]
     fn the_request_names_the_host_the_path_and_the_four_headers() {
         for issuer in Issuer::ALL {
-            let request = request(issuer, "libid-keeper/test").unwrap();
+            let request = issuer.request("libid-keeper/test").unwrap();
             assert_eq!(request.method(), "GET");
             assert_eq!(request.uri().host(), Some(issuer.host()));
             assert_eq!(request.uri().path(), issuer.path());
@@ -328,7 +335,7 @@ mod tests {
     #[test]
     fn the_request_targets_the_url_the_poll_reads() {
         for issuer in Issuer::ALL {
-            let request = request(issuer, "libid-keeper/test").unwrap();
+            let request = issuer.request("libid-keeper/test").unwrap();
             assert_eq!(request.uri().to_string(), issuer.url());
         }
     }

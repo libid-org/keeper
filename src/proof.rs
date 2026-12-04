@@ -1,7 +1,7 @@
 //! Obtaining a [`NotarizedJwks`] — the notarized reading of an issuer's JWKS:
 //! an MPC-TLS session against a running libid notary's TCP wire port, driven
 //! by this crate's own prover-side helpers
-//! ([`crate::jwks::prover::notarize_jwks`]). What comes back is the
+//! ([`Issuer::notarize`]). What comes back is the
 //! platform-ceremonies section 4.1 bytes and the notary's signature over
 //! them — exactly what the roots contract's `rotate` takes — and the JWKS
 //! body they reveal.
@@ -88,7 +88,7 @@ async fn read_once(
         let socket = TcpStream::connect(addr)
             .await
             .with_context(|| format!("connecting to notary at {addr}"))?;
-        anyhow::Ok(jwks::prover::notarize_jwks(issuer, socket).await)
+        anyhow::Ok(issuer.notarize(socket).await)
     };
     let Ok(connected) = tokio::time::timeout(deadline, reading).await else {
         tracing::warn!(issuer = %issuer, ?deadline, "session timed out, reading again");
