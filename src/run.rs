@@ -97,15 +97,22 @@ impl Issuer {
 }
 
 /// One roots contract: an issuer's, on one network.
-struct Target<'a> {
-    network: &'a ResolvedNetwork,
-    issuer: Issuer,
-    contract: Address,
+pub struct Target<'a> {
+    /// The network the contract lives on.
+    pub network: &'a ResolvedNetwork,
+    /// The issuer whose keys the contract holds.
+    pub issuer: Issuer,
+    /// The contract's address.
+    pub contract: Address,
 }
 
 impl Target<'_> {
     /// Read the contract's verdicts on `live`.
-    async fn read(&self, config: &KeeperConfig, live: &LiveKeys) -> Result<RootsReading> {
+    pub async fn read(
+        &self,
+        config: &KeeperConfig,
+        live: &LiveKeys,
+    ) -> Result<RootsReading> {
         let provider = ProviderBuilder::new().connect_client(self.network.client()?);
         JwtRoots::new(self.contract, &provider)
             .read(self.issuer, live, config.renewal_threshold_secs)
@@ -115,7 +122,7 @@ impl Target<'_> {
 
     /// Submit one rotation with the network's gas signer, which also pays
     /// the Notary Fee.
-    async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
+    pub async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
         let network = self.network;
         let (wallet, sender) = network.payer().await?;
         let provider = ProviderBuilder::new()
@@ -157,7 +164,12 @@ fn targets(networks: &[ResolvedNetwork], issuer: Issuer) -> Vec<Target<'_>> {
 
 /// What a tick reads and sends: an issuer's live set, each roots contract,
 /// one notarized reading per issuer and the rotations.
-trait Io {
+///
+/// keeper implements it for the live endpoints and its suites for their
+/// doubles; nothing awaits its futures across threads, so they carry no `Send`
+/// bound.
+#[allow(async_fn_in_trait)]
+pub trait Io {
     /// `issuer`'s live key set, over plain HTTPS.
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys>;
     /// One roots contract, classified against `live`.
@@ -566,116 +578,5 @@ fn human_secs(secs: u64) -> String {
     } else {
         let mins = (secs % 3_600) / 60;
         format!("{hours}h{mins}m")
-    }
-}
-
-#[cfg(test)]
-mod floor;
-#[cfg(test)]
-mod issuers;
-#[cfg(test)]
-mod rotation_bound;
-
-#[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use super::*;
-
-    /// The API key in [`network`]'s endpoint, which nothing listens on.
-    const KEY: &str = "fake-api-key";
-
-    fn network(signer: Option<&str>) -> ResolvedNetwork {
-        ResolvedNetwork {
-            name: "n".into(),
-            rpc_url: format!("http://127.0.0.1:1/v2/{KEY}").parse().unwrap(),
-            rpc_timeout: Duration::from_secs(10),
-            signer: signer.map(str::to_string),
-            google_jwt_roots: Some(Address::ZERO),
-            telegram_jwt_roots: None,
-            balance_floor: None,
-        }
-    }
-
-    fn config(notary_url: Option<&str>) -> KeeperConfig {
-        KeeperConfig {
-            notary_url: notary_url.map(str::to_string),
-            ..toml::from_str("").unwrap()
-        }
-    }
-
-    #[test]
-    fn submitting_needs_a_proof_source() {
-        let keeper = Keeper {
-            config: config(None),
-            networks: vec![network(Some(&"ab".repeat(32)))],
-        };
-        let err = keeper.check_can_submit().unwrap_err();
-        assert!(err.to_string().contains("notary_url"), "{err:#}");
-    }
-
-    #[test]
-    fn submitting_needs_a_gas_signer_on_every_network() {
-        let keeper = Keeper {
-            config: config(Some("tcp://127.0.0.1:7047")),
-            networks: vec![network(Some(&"ab".repeat(32))), network(None)],
-        };
-        let err = keeper.check_can_submit().unwrap_err();
-        assert!(err.to_string().contains("no gas signer"), "{err:#}");
-    }
-
-    #[test]
-    fn a_malformed_signer_spec_is_refused_up_front() {
-        let keeper = Keeper {
-            config: config(Some("tcp://127.0.0.1:7047")),
-            networks: vec![network(Some("0xabc"))],
-        };
-        let err = keeper.check_can_submit().unwrap_err();
-        assert!(err.to_string().contains("gas signer spec"), "{err:#}");
-    }
-
-    #[test]
-    fn a_notary_and_a_signer_per_network_pass() {
-        let keeper = Keeper {
-            config: config(Some("tcp://127.0.0.1:7047")),
-            networks: vec![
-                network(Some(&"ab".repeat(32))),
-                network(Some("alias/keeper-gas")),
-            ],
-        };
-        keeper.check_can_submit().unwrap();
-    }
-
-    #[tokio::test]
-    async fn a_failed_read_names_no_endpoint() {
-        let network = network(None);
-        let target = Target {
-            network: &network,
-            issuer: Issuer::Google,
-            contract: Address::ZERO,
-        };
-        let live = LiveKeys {
-            keys: Vec::new(),
-            entries: 0,
-        };
-        let error = target.read(&config(None), &live).await.unwrap_err();
-        let message = format!("{error:#} {error:?}");
-        assert!(message.contains("error sending request"), "{message}");
-        assert!(!message.contains(KEY), "{message}");
-    }
-
-    #[tokio::test]
-    async fn a_failed_submission_names_no_endpoint() {
-        let network = network(Some(&"ab".repeat(32)));
-        let target = Target {
-            network: &network,
-            issuer: Issuer::Google,
-            contract: Address::ZERO,
-        };
-        let error = target.submit(Vec::new()).await.unwrap_err();
-        let message = format!("{error:#} {error:?}");
-        assert!(message.contains("quoteRotation() failed"), "{message}");
-        assert!(message.contains("error sending request"), "{message}");
-        assert!(!message.contains(KEY), "{message}");
     }
 }

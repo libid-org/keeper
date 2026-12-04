@@ -20,12 +20,7 @@ use base64::{
     Engine as _,
 };
 
-use super::{
-    Io,
-    Target,
-    TickOutcome,
-};
-use crate::{
+use keeper::{
     chain::RootsReading,
     config::ResolvedNetwork,
     decision::{
@@ -38,6 +33,11 @@ use crate::{
         Issuer,
         NotarizedJwks,
         NotarizedSession,
+    },
+    run::{
+        Io,
+        Target,
+        TickOutcome,
     },
 };
 
