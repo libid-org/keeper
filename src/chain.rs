@@ -545,6 +545,10 @@ mod tests {
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
 
+    /// The issuer publishes K1, K2 and K3; the chain swapped K1 for K3, so only
+    /// the previous generation lists K1 and its trust is running out.
+    /// The swap landed at `swapped_at` and the current set was last read at
+    /// `read_at`.
     async fn restore_of_k1(
         issuer: Issuer,
         swapped_at: u64,
@@ -619,6 +623,8 @@ mod tests {
         assert!(reading.needs_rotation(), "{reading:?}");
     }
 
+    /// The issuer dropped K2 and the hold has passed; the generation before the
+    /// chain's reading was read at `previous_at`.
     async fn drop_after_two_rotations(issuer: Issuer, previous_at: u64) -> RootsReading {
         let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
         Roots::new(
