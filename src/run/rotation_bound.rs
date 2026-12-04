@@ -247,7 +247,7 @@ impl Backends {
     async fn tick(&self, poll: &[u8], session: &[u8]) {
         self.poll.replace(body(poll));
         self.session.replace(body(session));
-        let outcome = Io::tick(self, &[network(self.issuer)], false).await;
+        let outcome = Io::tick(self, &[self.issuer.network()], false).await;
         assert!(outcome.is_success(), "{outcome:?}");
         self.now.set(self.now.get() + HOUR);
     }
@@ -300,17 +300,19 @@ impl Io for Backends {
     }
 }
 
-/// A network with `issuer`'s roots only.
-fn network(issuer: Issuer) -> ResolvedNetwork {
-    let roots = |of| (issuer == of).then_some(Address::ZERO);
-    ResolvedNetwork {
-        name: "n".into(),
-        rpc_url: "http://127.0.0.1:1".parse().unwrap(),
-        rpc_timeout: Duration::from_secs(10),
-        signer: None,
-        google_jwt_roots: roots(Issuer::Google),
-        telegram_jwt_roots: roots(Issuer::Telegram),
-        balance_floor: None,
+impl Issuer {
+    /// A network with this issuer's roots only.
+    fn network(self) -> ResolvedNetwork {
+        let roots = |of| (self == of).then_some(Address::ZERO);
+        ResolvedNetwork {
+            name: "n".into(),
+            rpc_url: "http://127.0.0.1:1".parse().unwrap(),
+            rpc_timeout: Duration::from_secs(10),
+            signer: None,
+            google_jwt_roots: roots(Issuer::Google),
+            telegram_jwt_roots: roots(Issuer::Telegram),
+            balance_floor: None,
+        }
     }
 }
 

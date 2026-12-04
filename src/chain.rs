@@ -545,96 +545,96 @@ mod tests {
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
 
-    /// The issuer publishes K1, K2 and K3; the chain swapped K1 for K3, so only
-    /// the previous generation lists K1 and its trust is running out.
-    /// The swap landed at `swapped_at` and the current set was last read at
-    /// `read_at`.
-    async fn restore_of_k1(
-        issuer: Issuer,
-        swapped_at: u64,
-        read_at: u64,
-    ) -> RootsReading {
-        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        Roots::new(vec![k2.modulus_hash, k3.modulus_hash], swapped_at)
-            .of(issuer)
+    impl Issuer {
+        /// This issuer publishes K1, K2 and K3; the chain swapped K1 for K3, so only
+        /// the previous generation lists K1 and its trust is running out.
+        /// The swap landed at `swapped_at` and the current set was last read at
+        /// `read_at`.
+        async fn restore_of_k1(self, swapped_at: u64, read_at: u64) -> RootsReading {
+            let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+            Roots::new(vec![k2.modulus_hash, k3.modulus_hash], swapped_at)
+                .of(self)
+                .after(
+                    vec![k1.modulus_hash, k2.modulus_hash],
+                    NOW - ROTATION_CAP.as_secs(),
+                )
+                .refreshed(read_at)
+                .read(&[k1, k2, k3])
+                .await
+        }
+
+        /// The swap is a second inside the hold: a backend that still lacks K1 may
+        /// have served the reading, so restoring K1 waits as a drop does.
+        #[tokio::test]
+        async fn a_restored_key_needs_no_rotation_inside_the_hold() {
+            let swapped_at = NOW - DROP_HOLD.as_secs() + 1;
+            for issuer in Issuer::ALL {
+                let reading = issuer.restore_of_k1(swapped_at, swapped_at).await;
+                assert_eq!(reading.restored, vec!["k1".to_string()], "{issuer}");
+                assert_eq!(reading.restore_held_until, Some(NOW + 1), "{issuer}");
+                assert!(!reading.needs_rotation(), "{issuer}: {reading:?}");
+            }
+        }
+
+        /// The swap is as old as the hold: K1's running-out trust calls for the
+        /// rotation that restores it.
+        #[tokio::test]
+        async fn a_restored_key_needs_a_rotation_once_the_hold_passed() {
+            let swapped_at = NOW - DROP_HOLD.as_secs();
+            for issuer in Issuer::ALL {
+                let reading = issuer.restore_of_k1(swapped_at, swapped_at).await;
+                assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
+            }
+        }
+
+        /// Anyone may land a newer reading of the set without K1 a second ago:
+        /// the hold still runs from the swap, so K1 is restored when it ends.
+        #[tokio::test]
+        async fn a_refresh_after_the_swap_does_not_restart_the_restore_hold() {
+            for issuer in Issuer::ALL {
+                let reading = issuer
+                    .restore_of_k1(NOW - DROP_HOLD.as_secs(), NOW - 1)
+                    .await;
+                assert_eq!(reading.restore_held_until, None, "{issuer}");
+                assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
+            }
+        }
+
+        /// On a list without the grace K1's trust runs out with the previous
+        /// reading's lifetime, weeks after the swap: the hold runs from the
+        /// current reading instead, so K1 is restored once it is as old as the hold.
+        #[tokio::test]
+        async fn a_restored_key_on_a_list_without_the_grace_needs_a_rotation_once_the_hold_passed(
+        ) {
+            let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+            let reading = Roots::new(
+                vec![k2.modulus_hash, k3.modulus_hash],
+                NOW - DROP_HOLD.as_secs(),
+            )
             .after(
                 vec![k1.modulus_hash, k2.modulus_hash],
-                NOW - ROTATION_CAP.as_secs(),
+                NOW + WEEK - READING_LIFETIME,
             )
-            .refreshed(read_at)
+            .without_grace()
             .read(&[k1, k2, k3])
+            .await;
+            assert_eq!(reading.restored, vec!["k1".to_string()]);
+            assert!(reading.needs_rotation(), "{reading:?}");
+        }
+
+        /// This issuer dropped K2 and the hold has passed; the generation before the
+        /// chain's reading was read at `previous_at`.
+        async fn drop_after_two_rotations(self, previous_at: u64) -> RootsReading {
+            let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+            Roots::new(
+                vec![k1.modulus_hash, k2.modulus_hash],
+                NOW - DROP_HOLD.as_secs(),
+            )
+            .of(self)
+            .after(vec![k3.modulus_hash], previous_at)
+            .read(slice::from_ref(&k1))
             .await
-    }
-
-    /// The swap is a second inside the hold: a backend that still lacks K1 may
-    /// have served the reading, so restoring K1 waits as a drop does.
-    #[tokio::test]
-    async fn a_restored_key_needs_no_rotation_inside_the_hold() {
-        let swapped_at = NOW - DROP_HOLD.as_secs() + 1;
-        for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, swapped_at, swapped_at).await;
-            assert_eq!(reading.restored, vec!["k1".to_string()], "{issuer}");
-            assert_eq!(reading.restore_held_until, Some(NOW + 1), "{issuer}");
-            assert!(!reading.needs_rotation(), "{issuer}: {reading:?}");
         }
-    }
-
-    /// The swap is as old as the hold: K1's running-out trust calls for the
-    /// rotation that restores it.
-    #[tokio::test]
-    async fn a_restored_key_needs_a_rotation_once_the_hold_passed() {
-        let swapped_at = NOW - DROP_HOLD.as_secs();
-        for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, swapped_at, swapped_at).await;
-            assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
-        }
-    }
-
-    /// Anyone may land a newer reading of the set without K1 a second ago:
-    /// the hold still runs from the swap, so K1 is restored when it ends.
-    #[tokio::test]
-    async fn a_refresh_after_the_swap_does_not_restart_the_restore_hold() {
-        for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, NOW - DROP_HOLD.as_secs(), NOW - 1).await;
-            assert_eq!(reading.restore_held_until, None, "{issuer}");
-            assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
-        }
-    }
-
-    /// On a list without the grace K1's trust runs out with the previous
-    /// reading's lifetime, weeks after the swap: the hold runs from the
-    /// current reading instead, so K1 is restored once it is as old as the hold.
-    #[tokio::test]
-    async fn a_restored_key_on_a_list_without_the_grace_needs_a_rotation_once_the_hold_passed(
-    ) {
-        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        let reading = Roots::new(
-            vec![k2.modulus_hash, k3.modulus_hash],
-            NOW - DROP_HOLD.as_secs(),
-        )
-        .after(
-            vec![k1.modulus_hash, k2.modulus_hash],
-            NOW + WEEK - READING_LIFETIME,
-        )
-        .without_grace()
-        .read(&[k1, k2, k3])
-        .await;
-        assert_eq!(reading.restored, vec!["k1".to_string()]);
-        assert!(reading.needs_rotation(), "{reading:?}");
-    }
-
-    /// The issuer dropped K2 and the hold has passed; the generation before the
-    /// chain's reading was read at `previous_at`.
-    async fn drop_after_two_rotations(issuer: Issuer, previous_at: u64) -> RootsReading {
-        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        Roots::new(
-            vec![k1.modulus_hash, k2.modulus_hash],
-            NOW - DROP_HOLD.as_secs(),
-        )
-        .of(issuer)
-        .after(vec![k3.modulus_hash], previous_at)
-        .read(slice::from_ref(&k1))
-        .await
     }
 
     /// That generation is a second younger than the cap: two rotations
@@ -642,8 +642,9 @@ mod tests {
     #[tokio::test]
     async fn a_drop_needs_no_rotation_inside_the_cap() {
         for issuer in Issuer::ALL {
-            let reading =
-                drop_after_two_rotations(issuer, NOW - ROTATION_CAP.as_secs() + 1).await;
+            let reading = issuer
+                .drop_after_two_rotations(NOW - ROTATION_CAP.as_secs() + 1)
+                .await;
             assert_eq!(reading.capped_until, Some(NOW + 1), "{issuer}");
             assert!(!reading.needs_rotation(), "{issuer}: {reading:?}");
         }
@@ -654,11 +655,9 @@ mod tests {
     /// caps.
     #[tokio::test]
     async fn a_reading_older_than_the_hold_still_caps_inside_the_freshness_window() {
-        let reading = drop_after_two_rotations(
-            Issuer::Google,
-            NOW - DROP_HOLD.as_secs() - HOUR / 2,
-        )
-        .await;
+        let reading = Issuer::Google
+            .drop_after_two_rotations(NOW - DROP_HOLD.as_secs() - HOUR / 2)
+            .await;
         assert!(reading.capped_until.is_some(), "{reading:?}");
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
@@ -667,8 +666,9 @@ mod tests {
     #[tokio::test]
     async fn a_drop_needs_a_rotation_once_the_cap_passed() {
         for issuer in Issuer::ALL {
-            let reading =
-                drop_after_two_rotations(issuer, NOW - ROTATION_CAP.as_secs()).await;
+            let reading = issuer
+                .drop_after_two_rotations(NOW - ROTATION_CAP.as_secs())
+                .await;
             assert_eq!(reading.capped_until, None, "{issuer}");
             assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
         }

@@ -46,17 +46,19 @@ struct Both {
     balance_reads: Cell<usize>,
 }
 
-/// The set the poll reads.
-fn polled(issuer: Issuer) -> &'static [u8] {
-    match issuer {
-        Issuer::Google => &[1],
-        Issuer::Telegram => &[2],
+impl Issuer {
+    /// The set the poll reads.
+    fn polled(self) -> &'static [u8] {
+        match self {
+            Issuer::Google => &[1],
+            Issuer::Telegram => &[2],
+        }
     }
 }
 
 impl Io for Both {
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys> {
-        LiveKeys::try_from(&body(polled(issuer))[..])
+        LiveKeys::try_from(&body(issuer.polled())[..])
     }
 
     async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
@@ -77,7 +79,7 @@ impl Io for Both {
         let body = body(if self.lagging == Some(issuer) {
             &[3]
         } else {
-            polled(issuer)
+            issuer.polled()
         });
         Ok(NotarizedJwks {
             session: NotarizedSession {
