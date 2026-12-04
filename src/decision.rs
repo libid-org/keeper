@@ -69,43 +69,51 @@ pub(crate) struct Jwk {
 
 /// Parse a JWKS response body. Fails on what makes `JwtRootsBase` refuse
 /// the whole reading, naming the contract's error; `MAX_KEYS` is the
-/// contract's to state, so [`crate::chain::read_roots`] checks `entries`.
+/// contract's to state, so [`crate::chain::RootsContract::read`] checks `entries`.
 /// JSON syntax the contract refuses (escapes, nesting) is not checked.
-pub fn parse_jwks(body: &[u8]) -> Result<LiveKeys> {
-    let jwks: Jwks = serde_json::from_slice(body).context("parsing JWKS JSON")?;
-    let mut keys: Vec<JwksKey> = Vec::with_capacity(jwks.keys.len());
-    for jwk in &jwks.keys {
-        if jwk.kty.as_deref().is_some_and(|kty| kty != "RSA") {
-            continue;
+impl TryFrom<&[u8]> for LiveKeys {
+    type Error = anyhow::Error;
+
+    fn try_from(body: &[u8]) -> Result<Self> {
+        let jwks: Jwks = serde_json::from_slice(body).context("parsing JWKS JSON")?;
+        let mut keys: Vec<JwksKey> = Vec::with_capacity(jwks.keys.len());
+        for jwk in &jwks.keys {
+            if jwk.kty.as_deref().is_some_and(|kty| kty != "RSA") {
+                continue;
+            }
+            let key = JwksKey::try_from(jwk)?;
+            if keys.iter().any(|k| k.modulus_hash == key.modulus_hash) {
+                bail!("key {} repeats a modulus (DuplicateKey)", key.kid);
+            }
+            keys.push(key);
         }
-        let key = read_key(jwk)?;
-        if keys.iter().any(|k| k.modulus_hash == key.modulus_hash) {
-            bail!("key {} repeats a modulus (DuplicateKey)", key.kid);
+        if keys.is_empty() {
+            bail!("the JWKS lists no RSA key (EmptyKeySet)");
         }
-        keys.push(key);
+        Ok(LiveKeys {
+            keys,
+            entries: jwks.keys.len(),
+        })
     }
-    if keys.is_empty() {
-        bail!("the JWKS lists no RSA key (EmptyKeySet)");
-    }
-    Ok(LiveKeys {
-        keys,
-        entries: jwks.keys.len(),
-    })
 }
 
 /// One RSA key, refused where `_readKey` refuses it.
-fn read_key(jwk: &Jwk) -> Result<JwksKey> {
-    let (Some(kid), Some(n), Some(e)) = (&jwk.kid, &jwk.n, &jwk.e) else {
-        bail!("an RSA key lacks `kid`, `n` or `e` (MissingMember)");
-    };
-    if e != "AQAB" {
-        bail!("key {kid} has exponent {e}, not AQAB (WrongExponent)");
+impl TryFrom<&Jwk> for JwksKey {
+    type Error = anyhow::Error;
+
+    fn try_from(jwk: &Jwk) -> Result<Self> {
+        let (Some(kid), Some(n), Some(e)) = (&jwk.kid, &jwk.n, &jwk.e) else {
+            bail!("an RSA key lacks `kid`, `n` or `e` (MissingMember)");
+        };
+        if e != "AQAB" {
+            bail!("key {kid} has exponent {e}, not AQAB (WrongExponent)");
+        }
+        let modulus_hash = modulus_hash(n).with_context(|| format!("key {kid}"))?;
+        Ok(JwksKey {
+            kid: kid.clone(),
+            modulus_hash,
+        })
     }
-    let modulus_hash = modulus_hash(n).with_context(|| format!("key {kid}"))?;
-    Ok(JwksKey {
-        kid: kid.clone(),
-        modulus_hash,
-    })
 }
 
 /// keccak256 of the modulus rendered as 18 little-endian 120-bit limbs, each
@@ -206,15 +214,17 @@ pub fn hold_end(observed_at: u64, now: u64, hold: Duration) -> Option<u64> {
     (now < end).then_some(end)
 }
 
-/// True when `a` and `b` list the same moduli, in any order: the contract's
-/// own test for a reading of the set it holds.
-pub fn same_moduli(a: &[JwksKey], b: &[JwksKey]) -> bool {
-    let set = |keys: &[JwksKey]| {
-        keys.iter()
-            .map(|key| key.modulus_hash)
-            .collect::<BTreeSet<_>>()
-    };
-    set(a) == set(b)
+impl LiveKeys {
+    /// True when this set and `other` list the same moduli, in any order: the
+    /// contract's own test for a reading of the set it holds.
+    pub fn same_moduli(&self, other: &LiveKeys) -> bool {
+        let set = |keys: &[JwksKey]| {
+            keys.iter()
+                .map(|key| key.modulus_hash)
+                .collect::<BTreeSet<_>>()
+        };
+        set(&self.keys) == set(&other.keys)
+    }
 }
 
 #[cfg(test)]
@@ -251,7 +261,7 @@ mod tests {
             modulus(3),
             modulus(89)
         );
-        let live = parse_jwks(body.as_bytes()).unwrap();
+        let live = LiveKeys::try_from(body.as_bytes()).unwrap();
         assert_eq!(live.entries, 2);
         let keys = live.keys;
         assert_eq!(keys.len(), 2);
@@ -266,7 +276,7 @@ mod tests {
     #[test]
     fn parse_jwks_reads_the_body_google_serves() {
         let body = include_bytes!("../tests/fixtures/certs.json");
-        let keys = parse_jwks(body).unwrap().keys;
+        let keys = LiveKeys::try_from(&body[..]).unwrap().keys;
         assert_eq!(keys.len(), 2, "Google published two keys that day");
     }
 
@@ -275,7 +285,7 @@ mod tests {
     #[test]
     fn parse_jwks_keeps_only_telegrams_rsa_key() {
         let body = include_bytes!("../tests/fixtures/telegram-jwks.json");
-        let live = parse_jwks(body).unwrap();
+        let live = LiveKeys::try_from(&body[..]).unwrap();
         assert_eq!(live.entries, 4, "the contract counts the skipped keys too");
         assert_eq!(live.keys.len(), 1);
         assert_eq!(live.keys[0].kid, "oidc-1");
@@ -311,7 +321,7 @@ mod tests {
         ];
         for (key, error) in refused {
             let body = format!(r#"{{"keys":[{good},{key}]}}"#);
-            let err = parse_jwks(body.as_bytes()).unwrap_err();
+            let err = LiveKeys::try_from(body.as_bytes()).unwrap_err();
             assert!(format!("{err:#}").contains(error), "{key}: {err:#}");
         }
     }
@@ -325,13 +335,14 @@ mod tests {
         );
         let body =
             format!(r#"{{"keys":[{{"kty":"OKP","crv":"Ed25519","x":"AA"}},{rsa}]}}"#);
-        let live = parse_jwks(body.as_bytes()).unwrap();
+        let live = LiveKeys::try_from(body.as_bytes()).unwrap();
         assert_eq!((live.keys.len(), live.entries), (1, 2));
     }
 
     #[test]
     fn parse_jwks_refuses_a_set_with_no_rsa_key() {
-        let err = parse_jwks(br#"{"keys":[{"kty":"EC","kid":"a"}]}"#).unwrap_err();
+        let err =
+            LiveKeys::try_from(&br#"{"keys":[{"kty":"EC","kid":"a"}]}"#[..]).unwrap_err();
         assert!(err.to_string().contains("EmptyKeySet"), "{err:#}");
     }
 
@@ -343,7 +354,7 @@ mod tests {
 
     #[test]
     fn parse_jwks_rejects_empty_key_set() {
-        assert!(parse_jwks(br#"{"keys":[]}"#).is_err());
+        assert!(LiveKeys::try_from(&br#"{"keys":[]}"#[..]).is_err());
     }
 
     // ── the needs-rotation matrix ──────────────────────────────────────────

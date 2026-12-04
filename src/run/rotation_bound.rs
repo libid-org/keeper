@@ -31,6 +31,7 @@ use base64::{
     Engine as _,
 };
 use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
+    self as JwtRoots,
     currentKeysCall,
     currentKeysReturn,
     rotateCall,
@@ -39,13 +40,13 @@ use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
 };
 
 use super::{
-    tick_with,
     Io,
     Target,
 };
 use crate::{
     chain::{
-        self,
+        mock::RootsAnswers,
+        RootsContract,
         RootsReading,
     },
     config::{
@@ -53,7 +54,6 @@ use crate::{
         DROP_HOLD,
     },
     decision::{
-        self,
         Jwk,
         Jwks,
         JwksKey,
@@ -90,7 +90,7 @@ pub(super) fn body(kids: &[u8]) -> Vec<u8> {
 }
 
 fn moduli(kids: &[u8]) -> BTreeSet<B256> {
-    decision::parse_jwks(&body(kids))
+    LiveKeys::try_from(&body(kids)[..])
         .unwrap()
         .keys
         .into_iter()
@@ -118,11 +118,11 @@ impl Roots {
         }
     }
 
-    /// The answers to `read_roots`' calls for `google_keys` on `issuer`'s
+    /// The answers to [`RootsContract::read`]'s calls for `google_keys` on `issuer`'s
     /// roots at `now`, in its order.
     fn answers(&self, issuer: Issuer, google_keys: &[JwksKey], now: u64) -> Asserter {
         let asserter = Asserter::new();
-        chain::mock::contract_of(&asserter, issuer, now);
+        asserter.push_roots(issuer, now);
         for key in google_keys {
             let expiry = U256::from(self.trusted_until(&key.modulus_hash));
             asserter.push_success(&Bytes::from(
@@ -247,7 +247,7 @@ impl Backends {
     async fn tick(&self, poll: &[u8], session: &[u8]) {
         self.poll.replace(body(poll));
         self.session.replace(body(session));
-        let outcome = tick_with(self, &[network(self.issuer)], false).await;
+        let outcome = Io::tick(self, &[self.issuer.network()], false).await;
         assert!(outcome.is_success(), "{outcome:?}");
         self.now.set(self.now.get() + HOUR);
     }
@@ -255,7 +255,7 @@ impl Backends {
 
 impl Io for Backends {
     async fn poll(&self, _issuer: Issuer) -> Result<LiveKeys> {
-        decision::parse_jwks(&self.poll.borrow())
+        LiveKeys::try_from(&self.poll.borrow()[..])
     }
 
     async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
@@ -264,7 +264,8 @@ impl Io for Backends {
                 .borrow()
                 .answers(target.issuer, &live.keys, self.now.get());
         let provider = ProviderBuilder::new().connect_mocked_client(asserter);
-        chain::read_roots(&provider, target.issuer, target.contract, live, THRESHOLD)
+        JwtRoots::new(target.contract, &provider)
+            .read(target.issuer, live, THRESHOLD)
             .await
     }
 
@@ -282,7 +283,7 @@ impl Io for Backends {
 
     async fn submit(&self, _target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
         let call = rotateCall::abi_decode(&calldata)?;
-        let moduli = decision::parse_jwks(&call.attestedData)?
+        let moduli = LiveKeys::try_from(&call.attestedData[..])?
             .keys
             .into_iter()
             .map(|key| key.modulus_hash)
@@ -299,17 +300,19 @@ impl Io for Backends {
     }
 }
 
-/// A network with `issuer`'s roots only.
-fn network(issuer: Issuer) -> ResolvedNetwork {
-    let roots = |of| (issuer == of).then_some(Address::ZERO);
-    ResolvedNetwork {
-        name: "n".into(),
-        rpc_url: "http://127.0.0.1:1".parse().unwrap(),
-        rpc_timeout: Duration::from_secs(10),
-        signer: None,
-        google_jwt_roots: roots(Issuer::Google),
-        telegram_jwt_roots: roots(Issuer::Telegram),
-        balance_floor: None,
+impl Issuer {
+    /// A network with this issuer's roots only.
+    fn network(self) -> ResolvedNetwork {
+        let roots = |of| (self == of).then_some(Address::ZERO);
+        ResolvedNetwork {
+            name: "n".into(),
+            rpc_url: "http://127.0.0.1:1".parse().unwrap(),
+            rpc_timeout: Duration::from_secs(10),
+            signer: None,
+            google_jwt_roots: roots(Issuer::Google),
+            telegram_jwt_roots: roots(Issuer::Telegram),
+            balance_floor: None,
+        }
     }
 }
 

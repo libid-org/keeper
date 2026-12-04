@@ -26,7 +26,6 @@ use alloy::{
     network::TransactionBuilder,
     primitives::{
         keccak256,
-        Address,
         Bytes,
         TxHash,
         B256,
@@ -42,7 +41,10 @@ use anyhow::{
     Result,
 };
 // `JwtRootsBase`'s ABI, which `TelegramJwtRoots` shares.
-use libid_contracts::bindings::ceremony::GoogleJwtRoots as JwtRoots;
+use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
+    self as JwtRoots,
+    GoogleJwtRootsInstance as JwtRootsInstance,
+};
 
 use crate::{
     config::{
@@ -100,105 +102,22 @@ impl RootsReading {
     }
 }
 
-/// The latest block timestamp — the clock the contract compares expiries
-/// against, so decisions use it instead of the keeper host's wall clock.
-pub async fn chain_now<P: Provider>(provider: &P) -> Result<u64> {
-    let block = provider
-        .get_block_by_number(BlockNumberOrTag::Latest)
-        .await
-        .context("fetching latest block")?
-        .context("chain has no latest block")?;
-    Ok(block.header.timestamp)
+/// A provider's view of the chain's clock.
+pub(crate) trait ChainClock {
+    /// The latest block timestamp — the clock the contract compares expiries
+    /// against, so decisions use it instead of the keeper host's wall clock.
+    async fn chain_now(&self) -> Result<u64>;
 }
 
-/// Read the trust state of `issuer`'s roots contract at `roots` for every
-/// live key of the issuer and classify it against the chain's clock. Fails
-/// when the contract would refuse any reading of `live`: it pins another host
-/// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`.
-pub async fn read_roots<P: Provider>(
-    provider: &P,
-    issuer: Issuer,
-    roots: Address,
-    live: &LiveKeys,
-    threshold: u64,
-) -> Result<RootsReading> {
-    let contract = JwtRoots::new(roots, provider);
-    let authority = contract
-        .AUTHORITY()
-        .call()
-        .await
-        .context("AUTHORITY() failed")?;
-    if authority != keccak256(issuer.host()) {
-        bail!(
-            "{roots} is not {issuer}'s roots contract: it pins another host than {}",
-            issuer.host()
-        );
-    }
-    let max_keys = contract
-        .MAX_KEYS()
-        .call()
-        .await
-        .context("MAX_KEYS() failed")?;
-    if U256::from(live.entries) > max_keys {
-        bail!(
-            "{issuer} lists {} keys, more than the {max_keys} {roots} reads (TooManyKeys)",
-            live.entries
-        );
-    }
-    let now = chain_now(provider).await?;
-    let mut keys = Vec::with_capacity(live.keys.len());
-    let mut expiries = Vec::with_capacity(live.keys.len());
-    for key in &live.keys {
-        let expiry = contract
-            .trustedHashExpiresAt(key.modulus_hash)
-            .call()
+impl<P: Provider> ChainClock for P {
+    async fn chain_now(&self) -> Result<u64> {
+        let block = self
+            .get_block_by_number(BlockNumberOrTag::Latest)
             .await
-            .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
-        let expiry = to_expiry(expiry);
-        keys.push((key.kid.clone(), key_verdict(expiry, now, threshold)));
-        expiries.push(expiry);
+            .context("fetching latest block")?
+            .context("chain has no latest block")?;
+        Ok(block.header.timestamp)
     }
-    let generations = contract
-        .currentKeys()
-        .call()
-        .await
-        .context("currentKeys() failed")?;
-    let (current, previous) = (generations.current, generations.previous);
-    let restored: Vec<_> = live
-        .keys
-        .iter()
-        .zip(&expiries)
-        .filter(|(key, _)| {
-            previous.moduli.contains(&key.modulus_hash)
-                && !current.moduli.contains(&key.modulus_hash)
-        })
-        .collect();
-    // A key only `previous` lists is trusted until `PREVIOUS_GRACE` after
-    // the swap. A list without that grace trusts it far longer, and there
-    // the current reading's time is the earlier.
-    let swapped_at = restored
-        .iter()
-        .map(|(_, expiry)| expiry.unwrap_or(0).saturating_sub(PREVIOUS_GRACE.as_secs()))
-        .min();
-    let restore_held_until =
-        swapped_at.and_then(|at| hold_end(at.min(current.observedAt), now, DROP_HOLD));
-    let restored = restored
-        .into_iter()
-        .map(|(key, _)| key.kid.clone())
-        .collect();
-    let dropped = current
-        .moduli
-        .into_iter()
-        .filter(|modulus| !live.keys.iter().any(|key| key.modulus_hash == *modulus))
-        .collect();
-    Ok(RootsReading {
-        keys,
-        dropped,
-        held_until: hold_end(current.observedAt, now, DROP_HOLD),
-        restored,
-        restore_held_until,
-        capped_until: hold_end(previous.observedAt, now, ROTATION_CAP),
-    })
 }
 
 /// Collapse a U256 expiry to the `Option<u64>` the verdict works over. Zero
@@ -212,62 +131,168 @@ fn to_expiry(expiry: U256) -> Option<u64> {
     }
 }
 
-/// ABI-encode `rotate(attestedData, proof)` from a notarized session. The
-/// record goes in as the notary encoded it: the signature is over exactly
-/// those bytes, and the contract derives the notary key from the pair alone.
-pub fn rotate_calldata(session: &NotarizedSession) -> Vec<u8> {
-    JwtRoots::rotateCall {
-        attestedData: Bytes::from(session.attested_data.clone()),
-        proof: Bytes::from(session.notary_signature.clone()),
-    }
-    .abi_encode()
+/// The `rotate` call a notarized session makes.
+pub trait RotateCalldata {
+    /// ABI-encode `rotate(attestedData, proof)` from a notarized session. The
+    /// record goes in as the notary encoded it: the signature is over exactly
+    /// those bytes, and the contract derives the notary key from the pair alone.
+    fn rotate_calldata(&self) -> Vec<u8>;
 }
 
-/// How long [`submit_rotation`] waits for the receipt. A rotation that lands
+impl RotateCalldata for NotarizedSession {
+    fn rotate_calldata(&self) -> Vec<u8> {
+        JwtRoots::rotateCall {
+            attestedData: Bytes::from(self.attested_data.clone()),
+            proof: Bytes::from(self.notary_signature.clone()),
+        }
+        .abi_encode()
+    }
+}
+
+/// How long [`RootsContract::submit_rotation`] waits for the receipt. A rotation that lands
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// Submit `rotate(...)` to `roots` with the Notary Fee attached and wait for
-/// the receipt, up to [`RECEIPT_TIMEOUT`]. Returns the transaction hash and
-/// gas used; errors when the transaction reverts.
-///
-/// The fee is quoted right before sending, not at read time: `rotate` takes
-/// exactly `quoteRotation()` (the Notary Service's current `fee()`), so a fee
-/// change between the decision and the submission would otherwise revert
-/// with `WrongValue` after the MPC-TLS session was already paid for.
-pub async fn submit_rotation<P: Provider>(
-    provider: &P,
-    roots: Address,
-    calldata: Vec<u8>,
-) -> Result<(TxHash, u64)> {
-    let fee = JwtRoots::new(roots, provider)
-        .quoteRotation()
-        .call()
-        .await
-        .context("quoteRotation() failed")?;
-    tracing::info!(contract = %roots, fee_wei = %fee, "rotate() costs the Notary Fee");
-    let tx = TransactionRequest::default()
-        .with_to(roots)
-        .with_value(fee)
-        .with_input(Bytes::from(calldata));
-    let receipt = provider
-        .send_transaction(tx)
-        .await
-        .context("rotate() send failed")?
-        .with_timeout(Some(RECEIPT_TIMEOUT))
-        .get_receipt()
-        .await
-        .context("rotate() receipt failed")?;
-    if !receipt.status() {
-        bail!(
-            "rotate() reverted on chain (tx {})",
-            receipt.transaction_hash
-        );
-    }
-    Ok((receipt.transaction_hash, receipt.gas_used))
+/// A roots contract: its trust state, read, and its rotation, sent.
+pub(crate) trait RootsContract {
+    /// Read the trust state of this contract, `issuer`'s roots, for every
+    /// live key of the issuer and classify it against the chain's clock. Fails
+    /// when the contract would refuse any reading of `live`: it pins another host
+    /// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`.
+    async fn read(
+        &self,
+        issuer: Issuer,
+        live: &LiveKeys,
+        threshold: u64,
+    ) -> Result<RootsReading>;
+
+    /// Submit `rotate(...)` to this contract with the Notary Fee attached and wait for
+    /// the receipt, up to [`RECEIPT_TIMEOUT`]. Returns the transaction hash and
+    /// gas used; errors when the transaction reverts.
+    ///
+    /// The fee is quoted right before sending, not at read time: `rotate` takes
+    /// exactly `quoteRotation()` (the Notary Service's current `fee()`), so a fee
+    /// change between the decision and the submission would otherwise revert
+    /// with `WrongValue` after the MPC-TLS session was already paid for.
+    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)>;
 }
 
-/// Answers for a mocked provider in the order [`read_roots`] asks.
+impl<P: Provider> RootsContract for JwtRootsInstance<P> {
+    async fn read(
+        &self,
+        issuer: Issuer,
+        live: &LiveKeys,
+        threshold: u64,
+    ) -> Result<RootsReading> {
+        let roots = *self.address();
+        let authority = self
+            .AUTHORITY()
+            .call()
+            .await
+            .context("AUTHORITY() failed")?;
+        if authority != keccak256(issuer.host()) {
+            bail!(
+                "{roots} is not {issuer}'s roots contract: it pins another host than {}",
+                issuer.host()
+            );
+        }
+        let max_keys = self.MAX_KEYS().call().await.context("MAX_KEYS() failed")?;
+        if U256::from(live.entries) > max_keys {
+            bail!(
+                "{issuer} lists {} keys, more than the {max_keys} {roots} reads (TooManyKeys)",
+                live.entries
+            );
+        }
+        let now = self.provider().chain_now().await?;
+        let mut keys = Vec::with_capacity(live.keys.len());
+        let mut expiries = Vec::with_capacity(live.keys.len());
+        for key in &live.keys {
+            let expiry = self
+                .trustedHashExpiresAt(key.modulus_hash)
+                .call()
+                .await
+                .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
+            let expiry = to_expiry(expiry);
+            keys.push((key.kid.clone(), key_verdict(expiry, now, threshold)));
+            expiries.push(expiry);
+        }
+        let generations = self
+            .currentKeys()
+            .call()
+            .await
+            .context("currentKeys() failed")?;
+        let (current, previous) = (generations.current, generations.previous);
+        let restored: Vec<_> = live
+            .keys
+            .iter()
+            .zip(&expiries)
+            .filter(|(key, _)| {
+                previous.moduli.contains(&key.modulus_hash)
+                    && !current.moduli.contains(&key.modulus_hash)
+            })
+            .collect();
+        // A key only `previous` lists is trusted until `PREVIOUS_GRACE` after
+        // the swap. A list without that grace trusts it far longer, and there
+        // the current reading's time is the earlier.
+        let swapped_at = restored
+            .iter()
+            .map(|(_, expiry)| {
+                expiry.unwrap_or(0).saturating_sub(PREVIOUS_GRACE.as_secs())
+            })
+            .min();
+        let restore_held_until = swapped_at
+            .and_then(|at| hold_end(at.min(current.observedAt), now, DROP_HOLD));
+        let restored = restored
+            .into_iter()
+            .map(|(key, _)| key.kid.clone())
+            .collect();
+        let dropped = current
+            .moduli
+            .into_iter()
+            .filter(|modulus| !live.keys.iter().any(|key| key.modulus_hash == *modulus))
+            .collect();
+        Ok(RootsReading {
+            keys,
+            dropped,
+            held_until: hold_end(current.observedAt, now, DROP_HOLD),
+            restored,
+            restore_held_until,
+            capped_until: hold_end(previous.observedAt, now, ROTATION_CAP),
+        })
+    }
+
+    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)> {
+        let roots = *self.address();
+        let fee = self
+            .quoteRotation()
+            .call()
+            .await
+            .context("quoteRotation() failed")?;
+        tracing::info!(contract = %roots, fee_wei = %fee, "rotate() costs the Notary Fee");
+        let tx = TransactionRequest::default()
+            .with_to(roots)
+            .with_value(fee)
+            .with_input(Bytes::from(calldata));
+        let receipt = self
+            .provider()
+            .send_transaction(tx)
+            .await
+            .context("rotate() send failed")?
+            .with_timeout(Some(RECEIPT_TIMEOUT))
+            .get_receipt()
+            .await
+            .context("rotate() receipt failed")?;
+        if !receipt.status() {
+            bail!(
+                "rotate() reverted on chain (tx {})",
+                receipt.transaction_hash
+            );
+        }
+        Ok((receipt.transaction_hash, receipt.gas_used))
+    }
+}
+
+/// Answers for a mocked provider in the order [`RootsContract::read`] asks.
 #[cfg(test)]
 pub(crate) mod mock {
     use alloy::{
@@ -278,14 +303,21 @@ pub(crate) mod mock {
 
     use super::*;
 
-    /// Queues what `read_roots` reads before the keys: a roots contract of
-    /// `issuer` with `MAX_KEYS` 8, and a latest block at `now`.
-    pub(crate) fn contract_of(asserter: &Asserter, issuer: Issuer, now: u64) {
-        asserter.push_success(&Bytes::from(keccak256(issuer.host()).abi_encode()));
-        asserter.push_success(&Bytes::from(U256::from(8).abi_encode()));
-        let mut block: Block = Block::default();
-        block.header.inner.timestamp = now;
-        asserter.push_success(&block);
+    /// A mocked provider's answers for a roots contract.
+    pub(crate) trait RootsAnswers {
+        /// Queues what [`RootsContract::read`] reads before the keys: a roots
+        /// contract of `issuer` with `MAX_KEYS` 8, and a latest block at `now`.
+        fn push_roots(&self, issuer: Issuer, now: u64);
+    }
+
+    impl RootsAnswers for Asserter {
+        fn push_roots(&self, issuer: Issuer, now: u64) {
+            self.push_success(&Bytes::from(keccak256(issuer.host()).abi_encode()));
+            self.push_success(&Bytes::from(U256::from(8).abi_encode()));
+            let mut block: Block = Block::default();
+            block.header.inner.timestamp = now;
+            self.push_success(&block);
+        }
     }
 }
 
@@ -294,7 +326,10 @@ mod tests {
     use std::slice;
 
     use alloy::{
-        primitives::B256,
+        primitives::{
+            Address,
+            B256,
+        },
         providers::ProviderBuilder,
         sol_types::SolValue,
         transports::mock::Asserter,
@@ -306,7 +341,10 @@ mod tests {
         Generation,
     };
 
-    use super::*;
+    use super::{
+        mock::RootsAnswers,
+        *,
+    };
     use crate::decision::JwksKey;
 
     /// A provider answering `eth_call`s from `answers`, in order.
@@ -331,7 +369,8 @@ mod tests {
     #[tokio::test]
     async fn a_contract_pinning_another_host_is_refused() {
         let provider = mocked(&[keccak256("www.googleapis.com").abi_encode()]);
-        let err = read_roots(&provider, Issuer::Telegram, Address::ZERO, &live(1), 0)
+        let err = JwtRoots::new(Address::ZERO, &provider)
+            .read(Issuer::Telegram, &live(1), 0)
             .await
             .unwrap_err();
         assert!(
@@ -347,7 +386,8 @@ mod tests {
             keccak256("oauth.telegram.org").abi_encode(),
             U256::from(4).abi_encode(),
         ]);
-        let err = read_roots(&provider, Issuer::Telegram, Address::ZERO, &live(5), 0)
+        let err = JwtRoots::new(Address::ZERO, &provider)
+            .read(Issuer::Telegram, &live(5), 0)
             .await
             .unwrap_err();
         assert!(err.to_string().contains("TooManyKeys"), "{err:#}");
@@ -434,10 +474,10 @@ mod tests {
             }
         }
 
-        /// `read_roots` of `google` against this contract at `NOW`.
+        /// [`RootsContract::read`] of `google` against this contract at `NOW`.
         async fn read(&self, google: &[JwksKey]) -> RootsReading {
             let asserter = Asserter::new();
-            mock::contract_of(&asserter, self.issuer, NOW);
+            asserter.push_roots(self.issuer, NOW);
             for key in google {
                 let expiry = U256::from(self.trusted_until(&key.modulus_hash));
                 asserter.push_success(&Bytes::from(
@@ -456,7 +496,8 @@ mod tests {
                 keys: google.to_vec(),
                 entries: google.len(),
             };
-            read_roots(&provider, self.issuer, Address::ZERO, &live, WEEK)
+            JwtRoots::new(Address::ZERO, &provider)
+                .read(self.issuer, &live, WEEK)
                 .await
                 .unwrap()
         }
@@ -504,25 +545,37 @@ mod tests {
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
 
-    /// The issuer publishes K1, K2 and K3; the chain swapped K1 for K3, so only
-    /// the previous generation lists K1 and its trust is running out.
-    /// The swap landed at `swapped_at` and the current set was last read at
-    /// `read_at`.
-    async fn restore_of_k1(
-        issuer: Issuer,
-        swapped_at: u64,
-        read_at: u64,
-    ) -> RootsReading {
-        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        Roots::new(vec![k2.modulus_hash, k3.modulus_hash], swapped_at)
-            .of(issuer)
-            .after(
+    impl Issuer {
+        /// This issuer publishes K1, K2 and K3; the chain swapped K1 for K3, so only
+        /// the previous generation lists K1 and its trust is running out.
+        /// The swap landed at `swapped_at` and the current set was last read at
+        /// `read_at`.
+        async fn restore_of_k1(self, swapped_at: u64, read_at: u64) -> RootsReading {
+            let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+            Roots::new(vec![k2.modulus_hash, k3.modulus_hash], swapped_at)
+                .of(self)
+                .after(
+                    vec![k1.modulus_hash, k2.modulus_hash],
+                    NOW - ROTATION_CAP.as_secs(),
+                )
+                .refreshed(read_at)
+                .read(&[k1, k2, k3])
+                .await
+        }
+
+        /// This issuer dropped K2 and the hold has passed; the generation before the
+        /// chain's reading was read at `previous_at`.
+        async fn drop_after_two_rotations(self, previous_at: u64) -> RootsReading {
+            let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
+            Roots::new(
                 vec![k1.modulus_hash, k2.modulus_hash],
-                NOW - ROTATION_CAP.as_secs(),
+                NOW - DROP_HOLD.as_secs(),
             )
-            .refreshed(read_at)
-            .read(&[k1, k2, k3])
+            .of(self)
+            .after(vec![k3.modulus_hash], previous_at)
+            .read(slice::from_ref(&k1))
             .await
+        }
     }
 
     /// The swap is a second inside the hold: a backend that still lacks K1 may
@@ -531,7 +584,7 @@ mod tests {
     async fn a_restored_key_needs_no_rotation_inside_the_hold() {
         let swapped_at = NOW - DROP_HOLD.as_secs() + 1;
         for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, swapped_at, swapped_at).await;
+            let reading = issuer.restore_of_k1(swapped_at, swapped_at).await;
             assert_eq!(reading.restored, vec!["k1".to_string()], "{issuer}");
             assert_eq!(reading.restore_held_until, Some(NOW + 1), "{issuer}");
             assert!(!reading.needs_rotation(), "{issuer}: {reading:?}");
@@ -544,7 +597,7 @@ mod tests {
     async fn a_restored_key_needs_a_rotation_once_the_hold_passed() {
         let swapped_at = NOW - DROP_HOLD.as_secs();
         for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, swapped_at, swapped_at).await;
+            let reading = issuer.restore_of_k1(swapped_at, swapped_at).await;
             assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
         }
     }
@@ -554,7 +607,9 @@ mod tests {
     #[tokio::test]
     async fn a_refresh_after_the_swap_does_not_restart_the_restore_hold() {
         for issuer in Issuer::ALL {
-            let reading = restore_of_k1(issuer, NOW - DROP_HOLD.as_secs(), NOW - 1).await;
+            let reading = issuer
+                .restore_of_k1(NOW - DROP_HOLD.as_secs(), NOW - 1)
+                .await;
             assert_eq!(reading.restore_held_until, None, "{issuer}");
             assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
         }
@@ -582,27 +637,14 @@ mod tests {
         assert!(reading.needs_rotation(), "{reading:?}");
     }
 
-    /// The issuer dropped K2 and the hold has passed; the generation before the
-    /// chain's reading was read at `previous_at`.
-    async fn drop_after_two_rotations(issuer: Issuer, previous_at: u64) -> RootsReading {
-        let [k1, k2, k3] = [key("k1", 1), key("k2", 2), key("k3", 3)];
-        Roots::new(
-            vec![k1.modulus_hash, k2.modulus_hash],
-            NOW - DROP_HOLD.as_secs(),
-        )
-        .of(issuer)
-        .after(vec![k3.modulus_hash], previous_at)
-        .read(slice::from_ref(&k1))
-        .await
-    }
-
     /// That generation is a second younger than the cap: two rotations
     /// already landed inside it, so no third.
     #[tokio::test]
     async fn a_drop_needs_no_rotation_inside_the_cap() {
         for issuer in Issuer::ALL {
-            let reading =
-                drop_after_two_rotations(issuer, NOW - ROTATION_CAP.as_secs() + 1).await;
+            let reading = issuer
+                .drop_after_two_rotations(NOW - ROTATION_CAP.as_secs() + 1)
+                .await;
             assert_eq!(reading.capped_until, Some(NOW + 1), "{issuer}");
             assert!(!reading.needs_rotation(), "{issuer}: {reading:?}");
         }
@@ -613,11 +655,9 @@ mod tests {
     /// caps.
     #[tokio::test]
     async fn a_reading_older_than_the_hold_still_caps_inside_the_freshness_window() {
-        let reading = drop_after_two_rotations(
-            Issuer::Google,
-            NOW - DROP_HOLD.as_secs() - HOUR / 2,
-        )
-        .await;
+        let reading = Issuer::Google
+            .drop_after_two_rotations(NOW - DROP_HOLD.as_secs() - HOUR / 2)
+            .await;
         assert!(reading.capped_until.is_some(), "{reading:?}");
         assert!(!reading.needs_rotation(), "{reading:?}");
     }
@@ -626,8 +666,9 @@ mod tests {
     #[tokio::test]
     async fn a_drop_needs_a_rotation_once_the_cap_passed() {
         for issuer in Issuer::ALL {
-            let reading =
-                drop_after_two_rotations(issuer, NOW - ROTATION_CAP.as_secs()).await;
+            let reading = issuer
+                .drop_after_two_rotations(NOW - ROTATION_CAP.as_secs())
+                .await;
             assert_eq!(reading.capped_until, None, "{issuer}");
             assert!(reading.needs_rotation(), "{issuer}: {reading:?}");
         }
@@ -645,7 +686,7 @@ mod tests {
             notary_signature: vec![0xab; 65],
         };
 
-        let calldata = rotate_calldata(&session);
+        let calldata = session.rotate_calldata();
         assert_eq!(&calldata[..4], JwtRoots::rotateCall::SELECTOR);
 
         let decoded = JwtRoots::rotateCall::abi_decode(&calldata).unwrap();
