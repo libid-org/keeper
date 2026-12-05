@@ -44,21 +44,3 @@ where
             }))
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use std::io;
-
-    use tracing_subscriber::filter::LevelFilter;
-
-    use super::*;
-
-    #[test]
-    fn the_level_follows_the_filter() {
-        let logs = Logs {
-            filter: EnvFilter::new("info"),
-            writer: io::sink,
-        };
-        assert_eq!(logs.subscriber().max_level_hint(), Some(LevelFilter::INFO));
-    }
-}

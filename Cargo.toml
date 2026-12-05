@@ -89,7 +89,14 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 url = "2"
 
+[features]
+# Test doubles and seams the suites under `tests/` drive: answers for a mocked
+# provider, a client that never sends a call again. Only keeper's own
+# dev-dependency on itself turns it on.
+test-helpers = []
+
 [dev-dependencies]
+keeper = { path = ".", features = ["test-helpers"] }
 tempfile = "3"
 
 # libid-tlsn's own manifest names libid-transcript by path, which a git

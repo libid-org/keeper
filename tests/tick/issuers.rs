@@ -15,17 +15,11 @@ use alloy::primitives::{
 };
 use anyhow::Result;
 
-use super::{
-    rotation_bound::body,
-    tick_with,
-    Io,
-    Target,
-};
-use crate::{
+use crate::rotation_bound::body;
+use keeper::{
     chain::RootsReading,
     config::ResolvedNetwork,
     decision::{
-        self,
         KeyVerdict,
         LiveKeys,
     },
@@ -33,6 +27,10 @@ use crate::{
         Issuer,
         NotarizedJwks,
         NotarizedSession,
+    },
+    run::{
+        Io,
+        Target,
     },
 };
 
@@ -48,17 +46,24 @@ struct Both {
     balance_reads: Cell<usize>,
 }
 
-/// The set the poll reads.
-fn polled(issuer: Issuer) -> &'static [u8] {
-    match issuer {
-        Issuer::Google => &[1],
-        Issuer::Telegram => &[2],
+/// The key set each issuer's poll reads.
+trait Polled {
+    /// The set the poll reads.
+    fn polled(self) -> &'static [u8];
+}
+
+impl Polled for Issuer {
+    fn polled(self) -> &'static [u8] {
+        match self {
+            Issuer::Google => &[1],
+            Issuer::Telegram => &[2],
+        }
     }
 }
 
 impl Io for Both {
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys> {
-        decision::parse_jwks(&body(polled(issuer)))
+        LiveKeys::try_from(&body(issuer.polled())[..])
     }
 
     async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
@@ -79,7 +84,7 @@ impl Io for Both {
         let body = body(if self.lagging == Some(issuer) {
             &[3]
         } else {
-            polled(issuer)
+            issuer.polled()
         });
         Ok(NotarizedJwks {
             session: NotarizedSession {
@@ -122,7 +127,7 @@ async fn each_issuer_rotates_alone_and_the_floor_is_read_once() {
         lagging: Some(Issuer::Telegram),
         ..Both::default()
     };
-    let outcome = tick_with(&both, &[network(Some(U256::from(1)))], false).await;
+    let outcome = both.tick(&[network(Some(U256::from(1)))], false).await;
     assert_eq!(*both.submitted.borrow(), [Issuer::Google]);
     assert_eq!((outcome.contracts_read, outcome.rotations_needed), (2, 2));
     assert_eq!(both.balance_reads.get(), 1);
@@ -137,7 +142,7 @@ async fn a_capped_google_leaves_telegram_its_turn() {
         capped: Some(Issuer::Google),
         ..Both::default()
     };
-    let outcome = tick_with(&both, &[network(None)], false).await;
+    let outcome = both.tick(&[network(None)], false).await;
     assert_eq!(*both.submitted.borrow(), [Issuer::Telegram]);
     assert_eq!((outcome.contracts_read, outcome.rotations_needed), (2, 1));
 }

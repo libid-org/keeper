@@ -31,3 +31,4 @@ pub mod rpc;
 pub mod run;
 
 pub use config::KeeperConfig;
+pub use run::Keeper;

@@ -62,10 +62,9 @@ use alloy::{
 };
 use keeper::{
     config::KeeperConfig,
-    decision,
+    decision::LiveKeys,
     jwks::Issuer,
     proof::ProofSource,
-    run,
 };
 // `JwtRootsBase`'s ABI, which `TelegramJwtRoots` shares.
 use libid_contracts::bindings::ceremony::{
@@ -180,9 +179,12 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
             network_file.display()
         ),
     );
-    let (config, networks) = KeeperConfig::load(&path).unwrap();
-    let [network] = networks.as_slice() else {
-        panic!("one network file resolves to one network, got {networks:?}");
+    let keeper = KeeperConfig::load(&path).unwrap();
+    let [network] = keeper.networks.as_slice() else {
+        panic!(
+            "one network file resolves to one network, got {:?}",
+            keeper.networks
+        );
     };
     // Every issuer whose roots the file names; each gets its first rotation.
     let issuers: Vec<(Issuer, Address)> = Issuer::ALL
@@ -220,7 +222,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
             .bytes()
             .await
             .unwrap();
-        let keys = decision::parse_jwks(&body).unwrap().keys;
+        let keys = LiveKeys::try_from(&body[..]).unwrap().keys;
         assert!(!keys.is_empty(), "{} publishes at least one key", issuer);
         live.push(keys);
     }
@@ -229,7 +231,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
     // signature is checked to recover to the trusted notary before writing.
     if let Ok(out) = std::env::var("KEEPER_E2E_CAPTURE") {
         let (issuer, _) = issuers[0];
-        let session = ProofSource::from_config(&config)
+        let session = ProofSource::from_config(&keeper.config)
             .unwrap()
             .obtain(issuer)
             .await
@@ -286,7 +288,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
     let service_balance_before = provider.get_balance(notary_service).await.unwrap();
 
     // ── dry run: rotation needed, nothing submitted, no session ─────────────
-    let outcome = run::tick(&config, &networks, true).await;
+    let outcome = keeper.tick(true).await;
     assert_eq!(outcome.contracts_read, issuers.len());
     assert_eq!(outcome.rotations_needed, issuers.len());
     assert_eq!(outcome.rotations_submitted, 0);
@@ -294,7 +296,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
 
     // ── the real tick: one MPC-TLS session per issuer through the notary, one
     // rotation and one fee each ──────────────────────────────────────────────
-    let outcome = run::tick(&config, &networks, false).await;
+    let outcome = keeper.tick(false).await;
     assert_eq!(outcome.errors, 0, "the real session or the rotation failed");
     assert_eq!(outcome.rotations_submitted, issuers.len());
     assert!(outcome.is_success());
@@ -322,7 +324,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
     assert_eq!(service_balance_after - service_balance_before, fee);
 
     // ── steady state: nothing to do, nothing paid ───────────────────────────
-    let outcome = run::tick(&config, &networks, false).await;
+    let outcome = keeper.tick(false).await;
     assert_eq!(outcome.rotations_needed, 0);
     assert_eq!(outcome.rotations_submitted, 0);
     assert_eq!(outcome.errors, 0);

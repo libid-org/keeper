@@ -18,6 +18,7 @@ use keeper::{
     rpc::RpcUrl,
 };
 use tracing_subscriber::{
+    filter::LevelFilter,
     util::SubscriberInitExt,
     EnvFilter,
 };
@@ -70,4 +71,16 @@ async fn trace_logs_name_no_endpoint() {
     assert!(log.contains("starting new connection"), "{log}");
     assert!(log.contains("trying again"), "{log}");
     assert!(!log.contains(KEY), "{log}");
+}
+
+#[test]
+fn the_level_follows_the_filter() {
+    let logs = Logs {
+        filter: EnvFilter::new("info"),
+        writer: io::sink,
+    };
+    assert_eq!(
+        tracing::Subscriber::max_level_hint(&logs.subscriber()),
+        Some(LevelFilter::INFO)
+    );
 }
