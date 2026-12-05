@@ -39,13 +39,13 @@ use super::deadline::Unanswered;
 /// deadline is tried again at most once, so an endpoint that never answers
 /// fails a call within two deadlines.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Retry {
+pub struct Retry {
     backoff: &'static [Duration],
 }
 
 /// A transport whose calls are sent again after a transient error.
 #[derive(Clone, Debug)]
-pub(crate) struct Retrying<S> {
+pub struct Retrying<S> {
     inner: S,
     retry: Retry,
 }
@@ -63,7 +63,7 @@ impl Retry {
     /// Five more tries, 0.2 s to 3.2 s apart, about 6 s in all. Eden's 503
     /// outages over 72 h of mainnet lasted up to 3.5 s; an endpoint still
     /// failing after them is down for the tick.
-    pub(crate) const STANDARD: Self = Self {
+    pub const STANDARD: Self = Self {
         backoff: &[
             Duration::from_millis(200),
             Duration::from_millis(400),
@@ -74,8 +74,8 @@ impl Retry {
     };
 
     /// Every call sent once.
-    #[cfg(test)]
-    pub(crate) const NONE: Self = Self { backoff: &[] };
+    #[cfg(feature = "test-helpers")]
+    pub const NONE: Self = Self { backoff: &[] };
 }
 
 /// The methods that send a transaction, which no error sends again.

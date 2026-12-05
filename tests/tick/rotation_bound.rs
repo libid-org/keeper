@@ -39,11 +39,7 @@ use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
     Generation,
 };
 
-use super::{
-    Io,
-    Target,
-};
-use crate::{
+use keeper::{
     chain::{
         mock::RootsAnswers,
         RootsContract,
@@ -64,6 +60,10 @@ use crate::{
         NotarizedJwks,
         NotarizedSession,
     },
+    run::{
+        Io,
+        Target,
+    },
 };
 
 const HOUR: u64 = 60 * 60;
@@ -76,7 +76,7 @@ const THRESHOLD: u64 = 7 * 24 * HOUR;
 const START: u64 = 1_700_000_000;
 
 /// Google's JWKS body listing `kids`, each with a 2048-bit modulus of its own.
-pub(super) fn body(kids: &[u8]) -> Vec<u8> {
+pub(crate) fn body(kids: &[u8]) -> Vec<u8> {
     let keys = kids
         .iter()
         .map(|&kid| Jwk {
@@ -300,8 +300,13 @@ impl Io for Backends {
     }
 }
 
-impl Issuer {
+/// The network a lone issuer's suite ticks over.
+trait Network {
     /// A network with this issuer's roots only.
+    fn network(self) -> ResolvedNetwork;
+}
+
+impl Network for Issuer {
     fn network(self) -> ResolvedNetwork {
         let roots = |of| (self == of).then_some(Address::ZERO);
         ResolvedNetwork {
