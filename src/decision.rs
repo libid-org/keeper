@@ -1,7 +1,7 @@
 //! The needs-rotation decision, as pure functions over plain data.
 //!
 //! The chain is read elsewhere ([`crate::chain`]); this module turns "what
-//! Google publishes" plus "what the contract trusts until when" into a
+//! the issuer publishes" plus "what the contract trusts until when" into a
 //! verdict, so the logic is unit-testable without a node.
 
 use std::{
@@ -23,12 +23,10 @@ use libid_crypto::keccak256;
 use num_bigint::BigUint;
 use serde::Deserialize;
 
-/// Google's JWKS endpoint — the same URL the notary attests.
-pub const GOOGLE_JWKS_URL: &str = "https://www.googleapis.com/oauth2/v3/certs";
-
-/// One key from Google's live JWKS, with the hash the contract keys trust by.
+/// One RSA key from an issuer's live JWKS, with the hash the contract keys
+/// trust by.
 #[derive(Debug, Clone)]
-pub struct GoogleKey {
+pub struct JwksKey {
     /// Key id, as published. For logs and the status table; the contract
     /// keys nothing by it.
     pub kid: String,
@@ -37,49 +35,90 @@ pub struct GoogleKey {
     pub modulus_hash: B256,
 }
 
-/// Wire shape of `oauth2/v3/certs`, reduced to what the decision needs.
-#[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-pub(crate) struct Jwks {
-    pub(crate) keys: Vec<Jwk>,
+/// An issuer's live JWKS, as the roots contract would read it.
+#[derive(Debug, Clone)]
+pub struct LiveKeys {
+    /// The RSA keys, in the issuer's order.
+    pub keys: Vec<JwksKey>,
+    /// Every entry, non-RSA ones included: what the contract counts against
+    /// `MAX_KEYS`.
+    pub entries: usize,
 }
 
-/// One JWK entry.
+/// Wire shape of a JWKS, reduced to what the decision needs.
 #[derive(Debug, Deserialize)]
-#[cfg_attr(test, derive(serde::Serialize))]
-pub(crate) struct Jwk {
-    pub(crate) kid: String,
-    pub(crate) n: String,
+#[cfg_attr(feature = "test-helpers", derive(serde::Serialize))]
+pub struct Jwks {
+    /// Every entry, in the issuer's order.
+    pub keys: Vec<Jwk>,
 }
 
-/// Parse a JWKS response body into [`GoogleKey`]s.
-pub fn parse_google_jwks(body: &[u8]) -> Result<Vec<GoogleKey>> {
-    let jwks: Jwks = serde_json::from_slice(body).context("parsing JWKS JSON")?;
-    if jwks.keys.is_empty() {
-        bail!("Google's JWKS response contains no keys");
-    }
-    // A key the contract would refuse is left out of the decision rather than
-    // failing the tick: the contract installs only 2048-bit moduli
-    // (`InvalidModulusLength` otherwise), so classifying such a key as
-    // untrusted would make the keeper submit a rotation that reverts, every
-    // tick, until Google stopped publishing it. Skipping it keeps the live
-    // keys rotating; the warning says which key was ignored and why.
-    let mut keys = Vec::with_capacity(jwks.keys.len());
-    for jwk in &jwks.keys {
-        match modulus_hash(&jwk.n) {
-            Ok(modulus_hash) => keys.push(GoogleKey {
-                kid: jwk.kid.clone(),
-                modulus_hash,
-            }),
-            Err(e) => {
-                tracing::warn!(kid = %jwk.kid, error = format_args!("{e:#}"), "ignoring a key the contract would refuse")
+/// One JWK entry. Telegram lists EC and OKP keys beside its RSA one, which
+/// carry no `n`.
+#[derive(Debug, Deserialize)]
+#[cfg_attr(feature = "test-helpers", derive(serde::Serialize))]
+pub struct Jwk {
+    /// Key id.
+    #[serde(default)]
+    pub kid: Option<String>,
+    /// Key type; the contract reads `RSA` keys and an entry without one.
+    #[serde(default)]
+    pub kty: Option<String>,
+    /// RSA modulus, base64url.
+    #[serde(default)]
+    pub n: Option<String>,
+    /// RSA exponent, base64url.
+    #[serde(default)]
+    pub e: Option<String>,
+}
+
+/// Parse a JWKS response body. Fails on what makes `JwtRootsBase` refuse
+/// the whole reading, naming the contract's error; `MAX_KEYS` is the
+/// contract's to state, so [`crate::chain::RootsContract::read`] checks `entries`.
+/// JSON syntax the contract refuses (escapes, nesting) is not checked.
+impl TryFrom<&[u8]> for LiveKeys {
+    type Error = anyhow::Error;
+
+    fn try_from(body: &[u8]) -> Result<Self> {
+        let jwks: Jwks = serde_json::from_slice(body).context("parsing JWKS JSON")?;
+        let mut keys: Vec<JwksKey> = Vec::with_capacity(jwks.keys.len());
+        for jwk in &jwks.keys {
+            if jwk.kty.as_deref().is_some_and(|kty| kty != "RSA") {
+                continue;
             }
+            let key = JwksKey::try_from(jwk)?;
+            if keys.iter().any(|k| k.modulus_hash == key.modulus_hash) {
+                bail!("key {} repeats a modulus (DuplicateKey)", key.kid);
+            }
+            keys.push(key);
         }
+        if keys.is_empty() {
+            bail!("the JWKS lists no RSA key (EmptyKeySet)");
+        }
+        Ok(LiveKeys {
+            keys,
+            entries: jwks.keys.len(),
+        })
     }
-    if keys.is_empty() {
-        bail!("Google's JWKS response contains no key the contract would accept");
+}
+
+/// One RSA key, refused where `_readKey` refuses it.
+impl TryFrom<&Jwk> for JwksKey {
+    type Error = anyhow::Error;
+
+    fn try_from(jwk: &Jwk) -> Result<Self> {
+        let (Some(kid), Some(n), Some(e)) = (&jwk.kid, &jwk.n, &jwk.e) else {
+            bail!("an RSA key lacks `kid`, `n` or `e` (MissingMember)");
+        };
+        if e != "AQAB" {
+            bail!("key {kid} has exponent {e}, not AQAB (WrongExponent)");
+        }
+        let modulus_hash = modulus_hash(n).with_context(|| format!("key {kid}"))?;
+        Ok(JwksKey {
+            kid: kid.clone(),
+            modulus_hash,
+        })
     }
-    Ok(keys)
 }
 
 /// keccak256 of the modulus rendered as 18 little-endian 120-bit limbs, each
@@ -98,7 +137,8 @@ pub fn modulus_hash(n_b64url: &str) -> Result<B256> {
         .context("modulus is not base64url")?;
     if n_bytes.len() != MODULUS_BYTES {
         bail!(
-            "modulus is {} bytes, not the {MODULUS_BYTES} the contract accepts",
+            "modulus is {} bytes, not the {MODULUS_BYTES} the contract accepts \
+             (InvalidModulusLength)",
             n_bytes.len()
         );
     }
@@ -115,7 +155,7 @@ pub fn modulus_hash(n_b64url: &str) -> Result<B256> {
     Ok(B256::from(keccak256(&buf)))
 }
 
-/// The verdict for one Google-published key on one contract.
+/// The verdict for one issuer-published key on one contract.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyVerdict {
     /// The contract does not trust this key (never rotated in, or the kid
@@ -179,165 +219,15 @@ pub fn hold_end(observed_at: u64, now: u64, hold: Duration) -> Option<u64> {
     (now < end).then_some(end)
 }
 
-/// True when `a` and `b` list the same moduli, in any order: the contract's
-/// own test for a reading of the set it holds.
-pub fn same_moduli(a: &[GoogleKey], b: &[GoogleKey]) -> bool {
-    let set = |keys: &[GoogleKey]| {
-        keys.iter()
-            .map(|key| key.modulus_hash)
-            .collect::<BTreeSet<_>>()
-    };
-    set(a) == set(b)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// The vendored limb math is byte-identical to the origin implementation
-    /// (the original monorepo's `oidc-core::compute_modulus_hash`): both the
-    /// base64url input and the expected hash below were produced by running
-    /// the original against a deterministic 256-byte modulus.
-    #[test]
-    fn modulus_hash_matches_origin_implementation() {
-        let n_b64url = "BAsSGSAnLjU8Q0pRWF9mbXR7gomQl56lrLO6wcjP1t3k6_L5BQwTGiEoLzY9REtSWWBnbnV8g4qRmJ-mrbS7wsnQ197l7PP6Bg0UGyIpMDc-RUxTWmFob3Z9hIuSmaCnrrW8w8rR2N_m7fT7Bw4VHCMqMTg_Rk1UW2JpcHd-hYyTmqGor7a9xMvS2eDn7vUBCA8WHSQrMjlAR05VXGNqcXh_ho2Um6KpsLe-xczT2uHo7_YCCRAXHiUsMzpBSE9WXWRrcnmAh46VnKOqsbi_xs3U2-Lp8PcDChEYHyYtNDtCSVBXXmVsc3qBiI-WnaSrsrnAx87V3OPq8fgECxIZIA";
-        let expected = "c5c1457ba4adf8bb84324e8595bf883639aa7ebd7aa7e7626a0b51f90e6838bc";
-        assert_eq!(hex::encode(modulus_hash(n_b64url).unwrap()), expected);
-    }
-
-    /// A 2048-bit modulus in base64url, derived from `seed`: 256 bytes encode
-    /// to exactly 342 characters, which is the only shape the contract installs.
-    fn modulus(seed: u8) -> String {
-        let bytes: Vec<u8> = (0..256u16)
-            .map(|i| (i as u8).wrapping_mul(31).wrapping_add(seed) | 0x01)
-            .collect();
-        URL_SAFE_NO_PAD.encode(bytes)
-    }
-
-    #[test]
-    fn parse_google_jwks_extracts_every_key() {
-        let body = format!(
-            r#"{{"keys":[
-            {{"alg":"RS256","e":"AQAB","n":"{}","kty":"RSA","kid":"k1","use":"sig"}},
-            {{"use":"sig","kty":"RSA","kid":"k2","alg":"RS256","n":"{}","e":"AQAB"}}
-        ]}}"#,
-            modulus(3),
-            modulus(89)
-        );
-        let keys = parse_google_jwks(body.as_bytes()).unwrap();
-        assert_eq!(keys.len(), 2);
-        assert_eq!(keys[0].kid, "k1");
-        assert_eq!(keys[1].kid, "k2");
-        assert_ne!(keys[0].modulus_hash, keys[1].modulus_hash);
-    }
-
-    /// Google's real body (fetched 2026-09-03 with `curl --http1.1`):
-    /// pretty-printed, two-space indent, LF newlines -- the shape the poll
-    /// reads in production, not the compact form the other tests hand in.
-    #[test]
-    fn parse_google_jwks_reads_the_body_google_serves() {
-        let body = include_bytes!("../tests/fixtures/certs.json");
-        let keys = parse_google_jwks(body).unwrap();
-        assert_eq!(keys.len(), 2, "Google published two keys that day");
-    }
-
-    /// The contract refuses any modulus that is not 256 bytes, so a key of
-    /// another size must not reach the decision: it is skipped, the others
-    /// still rotate.
-    #[test]
-    fn parse_google_jwks_skips_a_key_the_contract_would_refuse() {
-        let body = format!(
-            r#"{{"keys":[
-            {{"kid":"short","n":"AQAB","e":"AQAB"}},
-            {{"kid":"k2","n":"{}","e":"AQAB"}}
-        ]}}"#,
-            modulus(7)
-        );
-        let keys = parse_google_jwks(body.as_bytes()).unwrap();
-        assert_eq!(keys.len(), 1);
-        assert_eq!(keys[0].kid, "k2");
-    }
-
-    #[test]
-    fn parse_google_jwks_rejects_a_set_with_no_acceptable_key() {
-        assert!(parse_google_jwks(br#"{"keys":[{"kid":"short","n":"AQAB"}]}"#).is_err());
-    }
-
-    #[test]
-    fn modulus_hash_rejects_a_modulus_that_is_not_2048_bits() {
-        let err = modulus_hash("AQAB").unwrap_err();
-        assert!(err.to_string().contains("3 bytes"), "{err:#}");
-    }
-
-    #[test]
-    fn parse_google_jwks_rejects_empty_key_set() {
-        assert!(parse_google_jwks(br#"{"keys":[]}"#).is_err());
-    }
-
-    // ── the needs-rotation matrix ──────────────────────────────────────────
-
-    const NOW: u64 = 1_700_000_000;
-    const WEEK: u64 = 7 * 24 * 60 * 60;
-
-    /// New kid on Google, never rotated in: rotate.
-    #[test]
-    fn verdict_untrusted_when_chain_has_no_expiry() {
-        let v = key_verdict(None, NOW, WEEK);
-        assert_eq!(v, KeyVerdict::Untrusted);
-        assert!(v.needs_rotation());
-    }
-
-    /// A zero expiry is the contracts' "not trusted" sentinel, not an epoch.
-    #[test]
-    fn verdict_untrusted_when_expiry_is_zero() {
-        assert_eq!(key_verdict(Some(0), NOW, WEEK), KeyVerdict::Untrusted);
-    }
-
-    /// Expiry in the past: rotate.
-    #[test]
-    fn verdict_expired_when_expiry_passed() {
-        let v = key_verdict(Some(NOW - 1), NOW, WEEK);
-        assert_eq!(v, KeyVerdict::Expired);
-        assert!(v.needs_rotation());
-    }
-
-    /// Expiry exactly now counts as expired (the contract comparison is
-    /// `block.timestamp < expiry` for trust).
-    #[test]
-    fn verdict_expired_at_the_boundary() {
-        assert_eq!(key_verdict(Some(NOW), NOW, WEEK), KeyVerdict::Expired);
-    }
-
-    /// Inside the renewal threshold: rotate early.
-    #[test]
-    fn verdict_expiring_inside_threshold() {
-        let v = key_verdict(Some(NOW + WEEK - 1), NOW, WEEK);
-        assert_eq!(
-            v,
-            KeyVerdict::Expiring {
-                secs_left: WEEK - 1
-            }
-        );
-        assert!(v.needs_rotation());
-    }
-
-    /// Exactly at the threshold still rotates — a tick later it would be
-    /// inside, and rotation is idempotent.
-    #[test]
-    fn verdict_expiring_at_threshold_boundary() {
-        assert!(key_verdict(Some(NOW + WEEK), NOW, WEEK).needs_rotation());
-    }
-
-    /// Comfortable margin: up-to-date, no rotation.
-    #[test]
-    fn verdict_fresh_beyond_threshold() {
-        let v = key_verdict(Some(NOW + WEEK + 1), NOW, WEEK);
-        assert_eq!(
-            v,
-            KeyVerdict::Fresh {
-                secs_left: WEEK + 1
-            }
-        );
-        assert!(!v.needs_rotation());
+impl LiveKeys {
+    /// True when this set and `other` list the same moduli, in any order: the
+    /// contract's own test for a reading of the set it holds.
+    pub fn same_moduli(&self, other: &LiveKeys) -> bool {
+        let set = |keys: &[JwksKey]| {
+            keys.iter()
+                .map(|key| key.modulus_hash)
+                .collect::<BTreeSet<_>>()
+        };
+        set(&self.keys) == set(&other.keys)
     }
 }

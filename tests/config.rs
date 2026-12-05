@@ -10,7 +10,9 @@ use std::{
 use alloy::primitives::U256;
 use keeper::{
     config::KeeperConfig,
+    jwks::Issuer,
     rpc::RpcUrl,
+    Keeper,
 };
 
 /// Write `keeper.toml` (and return its path) inside `dir`.
@@ -84,14 +86,50 @@ fn network_file_reads_both_spellings_of_the_roots_address() {
             ),
         );
 
-        let (_, networks) = KeeperConfig::load(&path)
+        let Keeper { networks, .. } = KeeperConfig::load(&path)
             .unwrap_or_else(|e| panic!("{era} era should resolve: {e:#}"));
         assert_eq!(networks.len(), 1, "{era}");
         assert_eq!(networks[0].name, "local-dev", "{era}");
         assert_eq!(
             networks[0].google_jwt_roots,
-            ADDRESS.parse::<alloy::primitives::Address>().unwrap(),
+            Some(ADDRESS.parse::<alloy::primitives::Address>().unwrap()),
             "{era}"
+        );
+    }
+}
+
+/// A network with only Telegram's roots resolves, from a network file's
+/// `[contracts]` and inline alike, and names no Google contract.
+#[test]
+fn telegram_roots_alone_resolve_from_a_file_and_inline() {
+    const ADDRESS: &str = "0x69cc7c69b39ada71ce908d432868d5ef9a6a6d0e";
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("local-dev.toml"),
+        format!(
+            "[network]\nname = \"local-dev\"\nrpc_url = \"http://127.0.0.1:8545\"\n\n\
+             [contracts]\ntelegram_jwt_roots = \"{ADDRESS}\"\n"
+        ),
+    )
+    .unwrap();
+    let entries = [
+        "network_file = \"local-dev.toml\"".to_string(),
+        format!(
+            "name = \"inline\"\nrpc_url = \"http://127.0.0.1:8545\"\n\
+             telegram_jwt_roots = \"{ADDRESS}\""
+        ),
+    ];
+
+    for entry in entries {
+        let path = write_keeper_toml(dir.path(), &format!("[[networks]]\n{entry}\n"));
+        let Keeper { networks, .. } =
+            KeeperConfig::load(&path).unwrap_or_else(|e| panic!("{entry}: {e:#}"));
+        let network = &networks[0];
+        assert_eq!(network.google_jwt_roots, None, "{entry}");
+        assert_eq!(
+            network.roots(Issuer::Telegram),
+            Some(ADDRESS.parse().unwrap()),
+            "{entry}"
         );
     }
 }
@@ -149,7 +187,7 @@ fn rpc_timeout_reaches_every_network() {
          rpc_url = \"http://127.0.0.1:2\"\n\
          google_jwt_roots = \"0x69cc7c69b39ada71ce908d432868d5ef9a6a6d0e\"\n",
     );
-    let (config, networks) = KeeperConfig::load(&path).unwrap();
+    let Keeper { config, networks } = KeeperConfig::load(&path).unwrap();
     assert_eq!(config.rpc_timeout, Duration::from_secs(120));
     let timeouts: Vec<_> = networks.iter().map(|network| network.rpc_timeout).collect();
     assert_eq!(timeouts, [Duration::from_secs(120); 2]);
@@ -268,7 +306,7 @@ fn network_file_without_an_endpoint_takes_the_entrys_rpc_url() {
          rpc_url = \"https://sepolia.example/v2/key\"\n",
     );
 
-    let (_, networks) = KeeperConfig::load(&path).unwrap();
+    let Keeper { networks, .. } = KeeperConfig::load(&path).unwrap();
     let [network] = networks.as_slice() else {
         panic!("one entry resolves to one network, got {networks:?}");
     };
@@ -341,7 +379,7 @@ fn network_file_endpoint_serves_an_entry_that_sets_none() {
         "[[networks]]\nnetwork_file = \"local-dev.toml\"\n",
     );
 
-    let (_, networks) = KeeperConfig::load(&path).unwrap();
+    let Keeper { networks, .. } = KeeperConfig::load(&path).unwrap();
     let [network] = networks.as_slice() else {
         panic!("one entry resolves to one network, got {networks:?}");
     };
@@ -366,7 +404,7 @@ fn entry_rpc_url_wins_over_the_network_files_endpoint() {
          rpc_url = \"http://127.0.0.1:8545\"\n",
     );
 
-    let (_, networks) = KeeperConfig::load(&path).unwrap();
+    let Keeper { networks, .. } = KeeperConfig::load(&path).unwrap();
     let [network] = networks.as_slice() else {
         panic!("one entry resolves to one network, got {networks:?}");
     };
@@ -378,12 +416,14 @@ fn entry_rpc_url_wins_over_the_network_files_endpoint() {
 }
 
 /// The file stays the source of truth for the network's name and its
-/// contract: an entry that states either beside `network_file` is refused.
+/// contracts: an entry that states any of them beside `network_file` is
+/// refused.
 #[test]
-fn network_file_entry_refuses_name_and_google_jwt_roots() {
+fn network_file_entry_refuses_name_and_roots_addresses() {
     let fields = [
         "name = \"other\"",
         "google_jwt_roots = \"0x69cc7c69b39ada71ce908d432868d5ef9a6a6d0e\"",
+        "telegram_jwt_roots = \"0x69cc7c69b39ada71ce908d432868d5ef9a6a6d0e\"",
     ];
 
     for field in fields {
@@ -421,7 +461,7 @@ fn a_balance_floor_reads_wei_past_toml_integers() {
             "ab".repeat(32)
         ),
     );
-    let (_, networks) = KeeperConfig::load(&path).unwrap();
+    let Keeper { networks, .. } = KeeperConfig::load(&path).unwrap();
     assert_eq!(
         networks[0].balance_floor,
         Some(U256::from(184_000_000_000_000_000_000_u128))

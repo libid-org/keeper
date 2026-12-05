@@ -13,14 +13,13 @@ use clap::{
 use keeper::{
     config::KeeperConfig,
     logs::Logs,
-    run,
 };
 use tracing_subscriber::{
     util::SubscriberInitExt,
     EnvFilter,
 };
 
-/// Keeps Google JWKS roots fresh on-chain, permissionlessly.
+/// Keeps Google and Telegram JWKS roots fresh on-chain, permissionlessly.
 #[derive(Parser, Debug)]
 #[command(name = "keeper", version, about)]
 struct Cli {
@@ -48,7 +47,7 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Read-only table: per network, on-chain roots vs Google's live set.
+    /// Read-only table: per issuer and network, on-chain roots vs the live set.
     Status,
 }
 
@@ -61,7 +60,7 @@ fn main() -> ExitCode {
     .init();
 
     let cli = Cli::parse();
-    let (config, networks) = match KeeperConfig::load(&cli.config) {
+    let keeper = match KeeperConfig::load(&cli.config) {
         Ok(loaded) => loaded,
         Err(e) => {
             eprintln!("config error: {e:#}");
@@ -88,7 +87,7 @@ fn main() -> ExitCode {
         Command::Run { dry_run: false } | Command::Once { dry_run: false }
     );
     if submits {
-        if let Err(e) = run::check_can_submit(&config, &networks) {
+        if let Err(e) = keeper.check_can_submit() {
             eprintln!("config error: {e:#}");
             return ExitCode::FAILURE;
         }
@@ -108,15 +107,15 @@ fn main() -> ExitCode {
     runtime.block_on(async {
         match cli.command {
             Command::Run { dry_run } => {
-                let interval = Duration::from_secs(config.poll_interval_secs);
+                let interval = Duration::from_secs(keeper.config.poll_interval_secs);
                 tracing::info!(
-                    networks = networks.len(),
-                    poll_interval_secs = config.poll_interval_secs,
+                    networks = keeper.networks.len(),
+                    poll_interval_secs = keeper.config.poll_interval_secs,
                     dry_run,
                     "keeper starting"
                 );
                 loop {
-                    let outcome = run::tick(&config, &networks, dry_run).await;
+                    let outcome = keeper.tick(dry_run).await;
                     tracing::info!(?outcome, "tick complete");
                     tokio::select! {
                         _ = tokio::time::sleep(interval) => {}
@@ -128,7 +127,7 @@ fn main() -> ExitCode {
                 }
             }
             Command::Once { dry_run } => {
-                let outcome = run::tick(&config, &networks, dry_run).await;
+                let outcome = keeper.tick(dry_run).await;
                 tracing::info!(?outcome, "tick complete");
                 if outcome.is_success() {
                     ExitCode::SUCCESS
@@ -137,7 +136,7 @@ fn main() -> ExitCode {
                     ExitCode::FAILURE
                 }
             }
-            Command::Status => match run::status(&config, &networks).await {
+            Command::Status => match keeper.status().await {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(e) => {
                     eprintln!("status error: {e:#}");

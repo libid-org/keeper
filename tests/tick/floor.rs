@@ -20,24 +20,24 @@ use base64::{
     Engine as _,
 };
 
-use super::{
-    tick_with,
-    Io,
-    TickOutcome,
-};
-use crate::{
+use keeper::{
     chain::RootsReading,
     config::ResolvedNetwork,
     decision::{
-        self,
-        GoogleKey,
         Jwk,
         Jwks,
         KeyVerdict,
+        LiveKeys,
     },
     jwks::{
+        Issuer,
         NotarizedJwks,
         NotarizedSession,
+    },
+    run::{
+        Io,
+        Target,
+        TickOutcome,
     },
 };
 
@@ -69,32 +69,31 @@ impl Payer {
             rpc_url: "http://127.0.0.1:1".parse().unwrap(),
             rpc_timeout: Duration::from_secs(10),
             signer: Some("ab".repeat(32)),
-            google_jwt_roots: Address::ZERO,
+            google_jwt_roots: Some(Address::ZERO),
+            telegram_jwt_roots: None,
             balance_floor: floor,
         };
-        tick_with(self, &[network], false).await
+        Io::tick(self, &[network], false).await
     }
 }
 
 /// Google's JWKS body with one 2048-bit key.
 fn body() -> Vec<u8> {
     let keys = vec![Jwk {
-        kid: "k1".into(),
-        n: URL_SAFE_NO_PAD.encode([1; 256]),
+        kid: Some("k1".into()),
+        kty: None,
+        n: Some(URL_SAFE_NO_PAD.encode([1; 256])),
+        e: Some("AQAB".into()),
     }];
     serde_json::to_vec(&Jwks { keys }).unwrap()
 }
 
 impl Io for Payer {
-    async fn poll(&self) -> Result<Vec<GoogleKey>> {
-        decision::parse_google_jwks(&body())
+    async fn poll(&self, _issuer: Issuer) -> Result<LiveKeys> {
+        LiveKeys::try_from(&body()[..])
     }
 
-    async fn read(
-        &self,
-        _network: &ResolvedNetwork,
-        _google_keys: &[GoogleKey],
-    ) -> Result<RootsReading> {
+    async fn read(&self, _target: &Target<'_>, _live: &LiveKeys) -> Result<RootsReading> {
         let verdict = if self.due {
             KeyVerdict::Expiring { secs_left: 1 }
         } else {
@@ -112,7 +111,7 @@ impl Io for Payer {
         })
     }
 
-    async fn notarize(&self) -> Result<NotarizedJwks> {
+    async fn notarize(&self, _issuer: Issuer) -> Result<NotarizedJwks> {
         Ok(NotarizedJwks {
             session: NotarizedSession {
                 attested_data: body(),
@@ -122,7 +121,7 @@ impl Io for Payer {
         })
     }
 
-    async fn submit(&self, _network: &ResolvedNetwork, _calldata: Vec<u8>) -> Result<()> {
+    async fn submit(&self, _target: &Target<'_>, _calldata: Vec<u8>) -> Result<()> {
         self.submissions.set(self.submissions.get() + 1);
         Ok(())
     }

@@ -31,6 +31,7 @@ use base64::{
     Engine as _,
 };
 use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
+    self as JwtRoots,
     currentKeysCall,
     currentKeysReturn,
     rotateCall,
@@ -38,13 +39,10 @@ use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
     Generation,
 };
 
-use super::{
-    tick_with,
-    Io,
-};
-use crate::{
+use keeper::{
     chain::{
-        self,
+        mock::RootsAnswers,
+        RootsContract,
         RootsReading,
     },
     config::{
@@ -52,14 +50,19 @@ use crate::{
         DROP_HOLD,
     },
     decision::{
-        self,
-        GoogleKey,
         Jwk,
         Jwks,
+        JwksKey,
+        LiveKeys,
     },
     jwks::{
+        Issuer,
         NotarizedJwks,
         NotarizedSession,
+    },
+    run::{
+        Io,
+        Target,
     },
 };
 
@@ -73,20 +76,23 @@ const THRESHOLD: u64 = 7 * 24 * HOUR;
 const START: u64 = 1_700_000_000;
 
 /// Google's JWKS body listing `kids`, each with a 2048-bit modulus of its own.
-fn body(kids: &[u8]) -> Vec<u8> {
+pub(crate) fn body(kids: &[u8]) -> Vec<u8> {
     let keys = kids
         .iter()
         .map(|&kid| Jwk {
-            kid: format!("k{kid}"),
-            n: URL_SAFE_NO_PAD.encode([kid; 256]),
+            kid: Some(format!("k{kid}")),
+            kty: None,
+            n: Some(URL_SAFE_NO_PAD.encode([kid; 256])),
+            e: Some("AQAB".into()),
         })
         .collect();
     serde_json::to_vec(&Jwks { keys }).unwrap()
 }
 
 fn moduli(kids: &[u8]) -> BTreeSet<B256> {
-    decision::parse_google_jwks(&body(kids))
+    LiveKeys::try_from(&body(kids)[..])
         .unwrap()
+        .keys
         .into_iter()
         .map(|key| key.modulus_hash)
         .collect()
@@ -112,9 +118,11 @@ impl Roots {
         }
     }
 
-    /// The answers to `read_roots`' calls for `google_keys`, in its order.
-    fn answers(&self, google_keys: &[GoogleKey]) -> Asserter {
+    /// The answers to [`RootsContract::read`]'s calls for `google_keys` on `issuer`'s
+    /// roots at `now`, in its order.
+    fn answers(&self, issuer: Issuer, google_keys: &[JwksKey], now: u64) -> Asserter {
         let asserter = Asserter::new();
+        asserter.push_roots(issuer, now);
         for key in google_keys {
             let expiry = U256::from(self.trusted_until(&key.modulus_hash));
             asserter.push_success(&Bytes::from(
@@ -162,9 +170,10 @@ impl Roots {
     }
 }
 
-/// One network, one poll backend and one notary backend per tick, and the
-/// chain's clock.
+/// One network with one issuer's roots, one poll backend and one notary
+/// backend per tick, and the chain's clock.
 struct Backends {
+    issuer: Issuer,
     now: Cell<u64>,
     roots: RefCell<Roots>,
     poll: RefCell<Vec<u8>>,
@@ -177,6 +186,7 @@ struct Backends {
 impl Backends {
     fn new(roots: Roots, now: u64) -> Self {
         Self {
+            issuer: Issuer::Google,
             now: Cell::new(now),
             roots: RefCell::new(roots),
             poll: RefCell::default(),
@@ -186,18 +196,24 @@ impl Backends {
         }
     }
 
-    /// Four days of hourly ticks of `pattern(tick)`'s `(poll, session)` sets,
-    /// from a chain whose reading lists `OLD` and has no previous generation;
-    /// the hours K2 read untrusted.
-    async fn run(pattern: impl Fn(u64) -> (&'static [u8], &'static [u8])) -> (Self, u64) {
-        let backends = Self::new(
-            Roots {
-                current: (START, moduli(OLD)),
-                previous: (0, BTreeSet::new()),
-                previous_until: 0,
-            },
-            START + HOUR,
-        );
+    /// Four days of hourly ticks of `pattern(tick)`'s `(poll, session)` sets
+    /// on `issuer`'s roots, from a chain whose reading lists `OLD` and has no
+    /// previous generation; the hours K2 read untrusted.
+    async fn run(
+        issuer: Issuer,
+        pattern: impl Fn(u64) -> (&'static [u8], &'static [u8]),
+    ) -> (Self, u64) {
+        let backends = Self {
+            issuer,
+            ..Self::new(
+                Roots {
+                    current: (START, moduli(OLD)),
+                    previous: (0, BTreeSet::new()),
+                    previous_until: 0,
+                },
+                START + HOUR,
+            )
+        };
         let key = moduli(&[2]).pop_first().unwrap();
         let mut untrusted = 0;
         for tick in 0..4 * 24 {
@@ -231,36 +247,30 @@ impl Backends {
     async fn tick(&self, poll: &[u8], session: &[u8]) {
         self.poll.replace(body(poll));
         self.session.replace(body(session));
-        let outcome = tick_with(self, &[network()], false).await;
+        let outcome = Io::tick(self, &[self.issuer.network()], false).await;
         assert!(outcome.is_success(), "{outcome:?}");
         self.now.set(self.now.get() + HOUR);
     }
 }
 
 impl Io for Backends {
-    async fn poll(&self) -> Result<Vec<GoogleKey>> {
-        decision::parse_google_jwks(&self.poll.borrow())
+    async fn poll(&self, _issuer: Issuer) -> Result<LiveKeys> {
+        LiveKeys::try_from(&self.poll.borrow()[..])
     }
 
-    async fn read(
-        &self,
-        _network: &ResolvedNetwork,
-        google_keys: &[GoogleKey],
-    ) -> Result<RootsReading> {
-        let asserter = self.roots.borrow().answers(google_keys);
+    async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
+        let asserter =
+            self.roots
+                .borrow()
+                .answers(target.issuer, &live.keys, self.now.get());
         let provider = ProviderBuilder::new().connect_mocked_client(asserter);
-        chain::read_roots(
-            &provider,
-            Address::ZERO,
-            google_keys,
-            self.now.get(),
-            THRESHOLD,
-        )
-        .await
+        JwtRoots::new(target.contract, &provider)
+            .read(target.issuer, live, THRESHOLD)
+            .await
     }
 
     /// The record carries the body it reveals; the model reads it back.
-    async fn notarize(&self) -> Result<NotarizedJwks> {
+    async fn notarize(&self, _issuer: Issuer) -> Result<NotarizedJwks> {
         let body = self.session.borrow().clone();
         Ok(NotarizedJwks {
             session: NotarizedSession {
@@ -271,9 +281,10 @@ impl Io for Backends {
         })
     }
 
-    async fn submit(&self, _network: &ResolvedNetwork, calldata: Vec<u8>) -> Result<()> {
+    async fn submit(&self, _target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
         let call = rotateCall::abi_decode(&calldata)?;
-        let moduli = decision::parse_google_jwks(&call.attestedData)?
+        let moduli = LiveKeys::try_from(&call.attestedData[..])?
+            .keys
             .into_iter()
             .map(|key| key.modulus_hash)
             .collect();
@@ -289,14 +300,24 @@ impl Io for Backends {
     }
 }
 
-fn network() -> ResolvedNetwork {
-    ResolvedNetwork {
-        name: "n".into(),
-        rpc_url: "http://127.0.0.1:1".parse().unwrap(),
-        rpc_timeout: Duration::from_secs(10),
-        signer: None,
-        google_jwt_roots: Address::ZERO,
-        balance_floor: None,
+/// The network a lone issuer's suite ticks over.
+trait Network {
+    /// A network with this issuer's roots only.
+    fn network(self) -> ResolvedNetwork;
+}
+
+impl Network for Issuer {
+    fn network(self) -> ResolvedNetwork {
+        let roots = |of| (self == of).then_some(Address::ZERO);
+        ResolvedNetwork {
+            name: "n".into(),
+            rpc_url: "http://127.0.0.1:1".parse().unwrap(),
+            rpc_timeout: Duration::from_secs(10),
+            signer: None,
+            google_jwt_roots: roots(Issuer::Google),
+            telegram_jwt_roots: roots(Issuer::Telegram),
+            balance_floor: None,
+        }
     }
 }
 
@@ -366,13 +387,17 @@ const THIRD: &[u8] = &[1, 3];
 /// four days. Each swap back restores K1 from the previous generation, whose
 /// grace reads it expiring, and waits for the hold: 14 rotations. Without the
 /// restore hold only the cap stops it (24, two per hold); without either,
-/// every tick rotates.
+/// every tick rotates. Telegram's roots follow the same rules.
 #[tokio::test]
 async fn a_swap_in_lockstep_costs_one_rotation_per_hold() {
-    let (backends, untrusted) =
-        Backends::run(|t| if t % 2 == 0 { (NEW, NEW) } else { (OLD, OLD) }).await;
-    backends.assert_per_hold(1);
-    assert_eq!(untrusted, 0);
+    for issuer in Issuer::ALL {
+        let (backends, untrusted) =
+            Backends::run(issuer, |t| if t % 2 == 0 { (NEW, NEW) } else { (OLD, OLD) })
+                .await;
+        assert!(backends.submissions.get() > 0, "{issuer}");
+        backends.assert_per_hold(1);
+        assert_eq!(untrusted, 0, "{issuer}");
+    }
 }
 
 /// The same swap with the poll mostly on the old set and the notary mostly on
@@ -380,7 +405,7 @@ async fn a_swap_in_lockstep_costs_one_rotation_per_hold() {
 /// restore hold.
 #[tokio::test]
 async fn a_swap_crossing_one_tick_in_five_costs_one_rotation_per_hold() {
-    let (backends, untrusted) = Backends::run(|t| {
+    let (backends, untrusted) = Backends::run(Issuer::Google, |t| {
         (
             if t % 5 == 0 { NEW } else { OLD },
             if t % 5 == 4 { OLD } else { NEW },
@@ -395,7 +420,7 @@ async fn a_swap_crossing_one_tick_in_five_costs_one_rotation_per_hold() {
 /// the previous generation lists, so the restore hold holds it like a swap.
 #[tokio::test]
 async fn three_sets_in_turn_cost_one_rotation_per_hold() {
-    let (backends, _) = Backends::run(|t| match t % 3 {
+    let (backends, _) = Backends::run(Issuer::Google, |t| match t % 3 {
         0 => (NEW, NEW),
         1 => (THIRD, THIRD),
         _ => (OLD, OLD),
@@ -411,7 +436,7 @@ async fn three_sets_in_turn_cost_one_rotation_per_hold() {
 #[tokio::test]
 async fn four_sets_in_turn_cost_two_rotations_per_hold() {
     const CYCLE: [&[u8]; 4] = [&[2, 3], &[3, 4], &[4, 1], &[1, 2]];
-    let (backends, _) = Backends::run(|t| {
+    let (backends, _) = Backends::run(Issuer::Google, |t| {
         let set = CYCLE[(t % 4) as usize];
         (set, set)
     })

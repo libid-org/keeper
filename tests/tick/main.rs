@@ -1,0 +1,115 @@
+//! One tick of the keeper, driven through doubles of what it reads and
+//! sends, and the checks it makes before it submits anything.
+
+mod floor;
+mod issuers;
+mod rotation_bound;
+
+use std::time::Duration;
+
+use alloy::primitives::Address;
+use keeper::{
+    config::ResolvedNetwork,
+    decision::LiveKeys,
+    jwks::Issuer,
+    run::Target,
+    Keeper,
+    KeeperConfig,
+};
+
+/// The API key in [`network`]'s endpoint, which nothing listens on.
+const KEY: &str = "fake-api-key";
+
+fn network(signer: Option<&str>) -> ResolvedNetwork {
+    ResolvedNetwork {
+        name: "n".into(),
+        rpc_url: format!("http://127.0.0.1:1/v2/{KEY}").parse().unwrap(),
+        rpc_timeout: Duration::from_secs(10),
+        signer: signer.map(str::to_string),
+        google_jwt_roots: Some(Address::ZERO),
+        telegram_jwt_roots: None,
+        balance_floor: None,
+    }
+}
+
+fn config(notary_url: Option<&str>) -> KeeperConfig {
+    KeeperConfig {
+        notary_url: notary_url.map(str::to_string),
+        ..toml::from_str("").unwrap()
+    }
+}
+
+#[test]
+fn submitting_needs_a_proof_source() {
+    let keeper = Keeper {
+        config: config(None),
+        networks: vec![network(Some(&"ab".repeat(32)))],
+    };
+    let err = keeper.check_can_submit().unwrap_err();
+    assert!(err.to_string().contains("notary_url"), "{err:#}");
+}
+
+#[test]
+fn submitting_needs_a_gas_signer_on_every_network() {
+    let keeper = Keeper {
+        config: config(Some("tcp://127.0.0.1:7047")),
+        networks: vec![network(Some(&"ab".repeat(32))), network(None)],
+    };
+    let err = keeper.check_can_submit().unwrap_err();
+    assert!(err.to_string().contains("no gas signer"), "{err:#}");
+}
+
+#[test]
+fn a_malformed_signer_spec_is_refused_up_front() {
+    let keeper = Keeper {
+        config: config(Some("tcp://127.0.0.1:7047")),
+        networks: vec![network(Some("0xabc"))],
+    };
+    let err = keeper.check_can_submit().unwrap_err();
+    assert!(err.to_string().contains("gas signer spec"), "{err:#}");
+}
+
+#[test]
+fn a_notary_and_a_signer_per_network_pass() {
+    let keeper = Keeper {
+        config: config(Some("tcp://127.0.0.1:7047")),
+        networks: vec![
+            network(Some(&"ab".repeat(32))),
+            network(Some("alias/keeper-gas")),
+        ],
+    };
+    keeper.check_can_submit().unwrap();
+}
+
+#[tokio::test]
+async fn a_failed_read_names_no_endpoint() {
+    let network = network(None);
+    let target = Target {
+        network: &network,
+        issuer: Issuer::Google,
+        contract: Address::ZERO,
+    };
+    let live = LiveKeys {
+        keys: Vec::new(),
+        entries: 0,
+    };
+    let error = target.read(&config(None), &live).await.unwrap_err();
+    let message = format!("{error:#} {error:?}");
+    assert!(message.contains("error sending request"), "{message}");
+    assert!(!message.contains(KEY), "{message}");
+}
+
+#[tokio::test]
+async fn a_failed_submission_names_no_endpoint() {
+    let network = network(Some(&"ab".repeat(32)));
+    let target = Target {
+        network: &network,
+        issuer: Issuer::Google,
+        contract: Address::ZERO,
+    };
+    let error = target.submit(Vec::new()).await.unwrap_err();
+    let message = format!("{error:#} {error:?}");
+    assert!(message.contains("quoteRotation() failed"), "{message}");
+    assert!(message.contains("error sending request"), "{message}");
+    assert!(!message.contains(KEY), "{message}");
+}
