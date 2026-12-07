@@ -23,7 +23,7 @@ services:
   # The throwaway chain. Chain id 31337 and the funded dev accounts are
   # anvil's defaults, which local-dev.toml declares.
   anvil:
-    image: ghcr.io/foundry-rs/foundry:v1.7.1
+    image: ghcr.io/foundry-rs/foundry:v1.10.1
     # The image's entrypoint is `sh -c`, which takes ONE string and would
     # swallow a split command's flags; name the binary here instead.
     # 0.0.0.0: the default 127.0.0.1 is unreachable from `deploy`.
@@ -87,7 +87,7 @@ services:
   # deployed chain but the test on the host, so this stands in for it: up
   # once `deploy` has succeeded, and nothing else.
   ready:
-    image: alpine:3.22@sha256:14358309a308569c32bdc37e2e0e9694be33a9d99e68afb0f5ff33cc1f695dce
+    image: alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
     command: sleep infinity
     depends_on:
       deploy:
