@@ -17,8 +17,8 @@ are described in `Dockerfile`.
 
 ## Fee cap
 
-Each network entry sets `max_fee_per_gas`, the most wei per gas its sends
-pay, as a decimal string:
+Each network entry sets `max_fee_per_gas`, the most wei per gas a send may
+offer, as a decimal string:
 
 ```toml
 [[networks]]
@@ -28,8 +28,15 @@ max_fee_per_gas = "20000000000"
 ```
 
 The gas signer signs a rotation only once its fee is filled from the node's
-quote and is at most the cap. Above it, the rotation fails before it is
-signed, the tick counts an error, and `once` exits non-zero. A tick sends at
+quote and is at most the cap. Above the cap, the rotation fails before it is
+signed, the tick counts an error, and `once` exits non-zero.
+
+The cap bounds the filled max fee, which alloy fills as twice the latest base
+fee plus the priority fee (a legacy fill: the node's gas price). So set the
+cap to at least twice the highest base fee a rotation should still go through
+at; the fee actually paid stays near the base fee plus the priority fee.
+
+A tick sends at
 most one rotation per roots contract, so on an hourly schedule a roots
 contract's gas costs at most 24 × the rotation's gas limit × the cap a day,
 on top of the Notary Fee each rotation pays.
