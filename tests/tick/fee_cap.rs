@@ -11,7 +11,7 @@ use alloy::{
         Address,
         U256,
     },
-    providers::ProviderBuilder,
+    rpc::client::RpcClient,
     sol_types::SolValue,
     transports::mock::Asserter,
 };
@@ -28,7 +28,6 @@ use keeper::{
     decision::LiveKeys,
     fee::{
         mock::FeeAnswers,
-        CappedSigner,
         FeeRefused,
     },
     jwks::{
@@ -54,7 +53,7 @@ struct Spike {
 }
 
 impl Spike {
-    /// `rotate()` through the network's capped signer, answered in the order
+    /// `rotate()` through the network's sender, answered in the order
     /// the send asks: the Notary Fee, the gas limit, the fee quote, the
     /// nonce, the chain id.
     async fn rotate(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
@@ -67,9 +66,7 @@ impl Spike {
         let (wallet, _) = SignerSource::from_spec(&"ab".repeat(32))?
             .build_wallet(None)
             .await?;
-        let provider = ProviderBuilder::new()
-            .filler(CappedSigner::new(wallet, target.network.fee_cap()?))
-            .connect_mocked_client(node);
+        let provider = target.network.sender(wallet, RpcClient::mocked(node))?;
         JwtRoots::new(target.contract, &provider)
             .submit_rotation(calldata)
             .await?;

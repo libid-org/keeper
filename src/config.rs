@@ -30,6 +30,10 @@ use alloy::{
         Address,
         U256,
     },
+    providers::{
+        Provider,
+        ProviderBuilder,
+    },
     rpc::client::RpcClient,
 };
 use anyhow::{
@@ -42,7 +46,10 @@ use serde::Deserialize;
 use toml::de;
 
 use crate::{
-    fee::FeeCap,
+    fee::{
+        CappedSigner,
+        FeeCap,
+    },
     jwks::Issuer,
     rpc::RpcUrl,
     run::Keeper,
@@ -380,6 +387,18 @@ impl ResolvedNetwork {
             network: self.name.clone(),
             wei,
         })
+    }
+
+    /// A provider that sends through `client`, signing with `wallet` only what
+    /// this network's [`FeeCap`] allows.
+    pub fn sender(
+        &self,
+        wallet: EthereumWallet,
+        client: RpcClient,
+    ) -> Result<impl Provider + use<>> {
+        Ok(ProviderBuilder::new()
+            .filler(CappedSigner::new(wallet, self.fee_cap()?))
+            .connect_client(client))
     }
 
     /// A client for this network's endpoint, bounded by its `rpc_timeout`.
