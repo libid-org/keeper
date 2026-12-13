@@ -35,6 +35,7 @@ use crate::{
         KeyVerdict,
         LiveKeys,
     },
+    fee::CappedSigner,
     jwks::{
         Issuer,
         NotarizedJwks,
@@ -124,9 +125,10 @@ impl Target<'_> {
     /// the Notary Fee.
     pub async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
         let network = self.network;
+        let cap = network.fee_cap()?;
         let (wallet, sender) = network.payer().await?;
         let provider = ProviderBuilder::new()
-            .wallet(wallet)
+            .filler(CappedSigner::new(wallet, cap))
             .connect_client(network.client()?);
         tracing::info!(
             network = %network.name,
@@ -438,8 +440,8 @@ pub struct Keeper {
 
 impl Keeper {
     /// Refuse to start a submitting keeper (`run` / `once` without `--dry-run`)
-    /// on a config that can only fail later. A missing proof source or gas
-    /// signer surfaces only when a rotation is due, which may be weeks after the
+    /// on a config that can only fail later. A missing proof source, gas
+    /// signer or `max_fee_per_gas` surfaces only when a rotation is due, which may be weeks after the
     /// deployment went "healthy" — so a deployment learns about it now, at
     /// startup, with the same message it would otherwise meet in a warning at
     /// 3am. Nothing here touches the network: signer specs are classified by
@@ -457,6 +459,7 @@ impl Keeper {
             SignerSource::from_spec(spec).map_err(|e| {
                 anyhow::anyhow!("network '{}' gas signer spec: {e}", network.name)
             })?;
+            network.fee_cap()?;
         }
         Ok(())
     }

@@ -15,6 +15,25 @@ before the notary signs and reads again, a bounded number of times.
 Configuration is one `keeper.toml`; the container image and how to run it
 are described in `Dockerfile`.
 
+## Fee cap
+
+Each network entry sets `max_fee_per_gas`, the most wei per gas its sends
+pay, as a decimal string:
+
+```toml
+[[networks]]
+network_file = "networks/eden-testnet.toml"
+rpc_url = "https://..."
+max_fee_per_gas = "20000000000"
+```
+
+The gas signer signs a rotation only once its fee is filled from the node's
+quote and is at most the cap. Above it, the rotation fails before it is
+signed, the tick counts an error, and `once` exits non-zero. A tick sends at
+most one rotation per roots contract, so on an hourly schedule a roots
+contract's gas costs at most 24 × the rotation's gas limit × the cap a day,
+on top of the Notary Fee each rotation pays.
+
 ## End-to-end test
 
 The real rotation path: the published notary image, the contract stack

@@ -438,7 +438,8 @@ fn network_file_entry_refuses_name_and_roots_addresses() {
         let message = format!("{err:#}");
         assert!(
             message.contains(
-                "only `rpc_url`, `signer` and `balance_floor` may accompany `network_file`"
+                "only `rpc_url`, `signer`, `balance_floor` and `max_fee_per_gas` may \
+                 accompany `network_file`"
             ),
             "{field}: {message}"
         );
@@ -465,6 +466,25 @@ fn a_balance_floor_reads_wei_past_toml_integers() {
     assert_eq!(
         networks[0].balance_floor,
         Some(U256::from(184_000_000_000_000_000_000_u128))
+    );
+}
+
+/// A fee cap reads in wei from a string, beside `network_file` as on an
+/// inline entry.
+#[test]
+fn a_fee_cap_reads_wei_beside_a_network_file() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("local-dev.toml"), LOCAL_DEV).unwrap();
+    let path = write_keeper_toml(
+        dir.path(),
+        "[[networks]]\n\
+         network_file = \"local-dev.toml\"\n\
+         max_fee_per_gas = \"20000000000\"\n",
+    );
+    let Keeper { networks, .. } = KeeperConfig::load(&path).unwrap();
+    assert_eq!(
+        networks[0].max_fee_per_gas,
+        Some(U256::from(20_000_000_000_u64))
     );
 }
 

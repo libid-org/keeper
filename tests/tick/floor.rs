@@ -45,7 +45,7 @@ const FLOOR: U256 = uint!(5_000_000_000_000_000_U256);
 
 /// One network whose key is due or fresh, a notary on the set the poll
 /// reads, and a gas signer holding `balance` (`None`: the read fails).
-struct Payer {
+pub struct Payer {
     due: bool,
     balance: Option<U256>,
     submissions: Cell<usize>,
@@ -53,7 +53,7 @@ struct Payer {
 }
 
 impl Payer {
-    fn new(due: bool, balance: Option<U256>) -> Self {
+    pub fn new(due: bool, balance: Option<U256>) -> Self {
         Self {
             due,
             balance,
@@ -72,6 +72,7 @@ impl Payer {
             google_jwt_roots: Some(Address::ZERO),
             telegram_jwt_roots: None,
             balance_floor: floor,
+            max_fee_per_gas: None,
         };
         Io::tick(self, &[network], false).await
     }
