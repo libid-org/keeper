@@ -175,7 +175,8 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
              notary_url = \"tcp://{notary_addr}\"\n\
              [[networks]]\n\
              network_file = \"{}\"\n\
-             rpc_url = \"{rpc_url}\"\n",
+             rpc_url = \"{rpc_url}\"\n\
+             max_fee_per_gas = \"100000000000\"\n",
             network_file.display()
         ),
     );

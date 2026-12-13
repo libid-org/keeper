@@ -317,6 +317,7 @@ impl Network for Issuer {
             google_jwt_roots: roots(Issuer::Google),
             telegram_jwt_roots: roots(Issuer::Telegram),
             balance_floor: None,
+            max_fee_per_gas: None,
         }
     }
 }

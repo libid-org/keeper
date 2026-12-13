@@ -115,6 +115,7 @@ fn network(balance_floor: Option<U256>) -> ResolvedNetwork {
         google_jwt_roots: Some(Address::ZERO),
         telegram_jwt_roots: Some(Address::repeat_byte(1)),
         balance_floor,
+        max_fee_per_gas: None,
     }
 }
 

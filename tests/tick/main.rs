@@ -1,13 +1,17 @@
 //! One tick of the keeper, driven through doubles of what it reads and
 //! sends, and the checks it makes before it submits anything.
 
+mod fee_cap;
 mod floor;
 mod issuers;
 mod rotation_bound;
 
 use std::time::Duration;
 
-use alloy::primitives::Address;
+use alloy::primitives::{
+    Address,
+    U256,
+};
 use keeper::{
     config::ResolvedNetwork,
     decision::LiveKeys,
@@ -29,6 +33,7 @@ fn network(signer: Option<&str>) -> ResolvedNetwork {
         google_jwt_roots: Some(Address::ZERO),
         telegram_jwt_roots: None,
         balance_floor: None,
+        max_fee_per_gas: Some(U256::from(20_000_000_000_u64)),
     }
 }
 
@@ -67,6 +72,24 @@ fn a_malformed_signer_spec_is_refused_up_front() {
     };
     let err = keeper.check_can_submit().unwrap_err();
     assert!(err.to_string().contains("gas signer spec"), "{err:#}");
+}
+
+#[test]
+fn submitting_needs_a_fee_cap_on_every_network() {
+    let uncapped = ResolvedNetwork {
+        max_fee_per_gas: None,
+        ..network(Some(&"ab".repeat(32)))
+    };
+    let keeper = Keeper {
+        config: config(Some("tcp://127.0.0.1:7047")),
+        networks: vec![network(Some(&"ab".repeat(32))), uncapped],
+    };
+    let err = keeper.check_can_submit().unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("network 'n' has no `max_fee_per_gas`"),
+        "{err:#}"
+    );
 }
 
 #[test]

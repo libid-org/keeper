@@ -42,6 +42,7 @@ use serde::Deserialize;
 use toml::de;
 
 use crate::{
+    fee::FeeCap,
     jwks::Issuer,
     rpc::RpcUrl,
     run::Keeper,
@@ -150,6 +151,11 @@ pub struct NetworkEntry {
     /// 2^63, under some native tokens' floors.
     #[serde(default)]
     pub balance_floor: Option<U256>,
+    /// The most wei per gas a send on this network may pay
+    /// (`"20000000000"`), held against the fee the node's quote fills in.
+    /// Required to submit rotations; `status` and `--dry-run` work without it.
+    #[serde(default)]
+    pub max_fee_per_gas: Option<U256>,
 }
 
 /// A network after resolution: its roots contracts known, their addresses
@@ -175,6 +181,8 @@ pub struct ResolvedNetwork {
     pub telegram_jwt_roots: Option<Address>,
     /// The signer's balance, in wei, under which a tick fails.
     pub balance_floor: Option<U256>,
+    /// The most wei per gas a send on this network may pay.
+    pub max_fee_per_gas: Option<U256>,
 }
 
 /// A TOML document that does not parse, placed by line and column without the
@@ -270,8 +278,9 @@ impl NetworkEntry {
                     bail!(
                         "network entry referencing '{}' also sets `name` or a roots \
                          address — the chain-configurations file is the source of \
-                         truth for them; only `rpc_url`, `signer` and \
-                         `balance_floor` may accompany `network_file`",
+                         truth for them; only `rpc_url`, `signer`, \
+                         `balance_floor` and `max_fee_per_gas` may accompany \
+                         `network_file`",
                         file.display()
                     );
                 }
@@ -344,6 +353,7 @@ impl NetworkEntry {
             google_jwt_roots,
             telegram_jwt_roots,
             balance_floor: self.balance_floor,
+            max_fee_per_gas: self.max_fee_per_gas,
         })
     }
 }
@@ -355,6 +365,21 @@ impl ResolvedNetwork {
             Issuer::Google => self.google_jwt_roots,
             Issuer::Telegram => self.telegram_jwt_roots,
         }
+    }
+
+    /// The cap on what this network's sends pay per gas.
+    pub fn fee_cap(&self) -> Result<FeeCap> {
+        let wei = self.max_fee_per_gas.with_context(|| {
+            format!(
+                "network '{}' has no `max_fee_per_gas` — set the most wei per gas its \
+                 rotations may pay (or use --dry-run to only report)",
+                self.name
+            )
+        })?;
+        Ok(FeeCap {
+            network: self.name.clone(),
+            wei,
+        })
     }
 
     /// A client for this network's endpoint, bounded by its `rpc_timeout`.
