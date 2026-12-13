@@ -35,7 +35,6 @@ use crate::{
         KeyVerdict,
         LiveKeys,
     },
-    fee::CappedSigner,
     jwks::{
         Issuer,
         NotarizedJwks,
@@ -125,11 +124,8 @@ impl Target<'_> {
     /// the Notary Fee.
     pub async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
         let network = self.network;
-        let cap = network.fee_cap()?;
         let (wallet, sender) = network.payer().await?;
-        let provider = ProviderBuilder::new()
-            .filler(CappedSigner::new(wallet, cap))
-            .connect_client(network.client()?);
+        let provider = network.sender(wallet, network.client()?)?;
         tracing::info!(
             network = %network.name,
             contract = %self.contract,
