@@ -38,9 +38,9 @@ pub struct JwksKey {
 /// An issuer's live JWKS, as the roots contract would read it.
 #[derive(Debug, Clone)]
 pub struct LiveKeys {
-    /// The RSA keys, in the issuer's order.
+    /// The keys the contract reads, in the issuer's order.
     pub keys: Vec<JwksKey>,
-    /// Every entry, non-RSA ones included: what the contract counts against
+    /// Every entry, skipped ones included: what the contract counts against
     /// `MAX_KEYS`.
     pub entries: usize,
 }
@@ -70,6 +70,34 @@ pub struct Jwk {
     /// RSA exponent, base64url.
     #[serde(default)]
     pub e: Option<String>,
+    /// Intended use; the contract reads `sig` keys and an entry without one.
+    #[serde(default, rename = "use")]
+    pub key_use: Option<String>,
+    /// Algorithm; the contract reads `RS256` keys and an entry without one.
+    #[serde(default)]
+    pub alg: Option<String>,
+    /// Permitted operations; the contract reads a list naming `verify` and
+    /// an entry without one.
+    #[serde(default)]
+    pub key_ops: Option<Vec<String>>,
+}
+
+impl Jwk {
+    /// Whether the contract reads this entry as a key, as
+    /// `JwtRootsBase._mayVerifyRs256` decides: each of `kty`, `use`, `alg` and
+    /// `key_ops` is absent or allows an RS256 signature check.
+    pub fn may_verify_rs256(&self) -> bool {
+        let absent_or = |field: &Option<String>, expected: &str| {
+            field.as_deref().is_none_or(|value| value == expected)
+        };
+        absent_or(&self.kty, "RSA")
+            && absent_or(&self.key_use, "sig")
+            && absent_or(&self.alg, "RS256")
+            && self
+                .key_ops
+                .as_ref()
+                .is_none_or(|ops| ops.iter().any(|op| op == "verify"))
+    }
 }
 
 /// Parse a JWKS response body. Fails on what makes `JwtRootsBase` refuse
@@ -83,7 +111,7 @@ impl TryFrom<&[u8]> for LiveKeys {
         let jwks: Jwks = serde_json::from_slice(body).context("parsing JWKS JSON")?;
         let mut keys: Vec<JwksKey> = Vec::with_capacity(jwks.keys.len());
         for jwk in &jwks.keys {
-            if jwk.kty.as_deref().is_some_and(|kty| kty != "RSA") {
+            if !jwk.may_verify_rs256() {
                 continue;
             }
             let key = JwksKey::try_from(jwk)?;
@@ -93,7 +121,7 @@ impl TryFrom<&[u8]> for LiveKeys {
             keys.push(key);
         }
         if keys.is_empty() {
-            bail!("the JWKS lists no RSA key (EmptyKeySet)");
+            bail!("the JWKS lists no RSA signing key (EmptyKeySet)");
         }
         Ok(LiveKeys {
             keys,

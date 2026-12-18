@@ -84,6 +84,9 @@ pub(crate) fn body(kids: &[u8]) -> Vec<u8> {
             kty: None,
             n: Some(URL_SAFE_NO_PAD.encode([kid; 256])),
             e: Some("AQAB".into()),
+            key_use: None,
+            alg: None,
+            key_ops: None,
         })
         .collect();
     serde_json::to_vec(&Jwks { keys }).unwrap()
