@@ -119,6 +119,39 @@ fn parse_jwks_skips_non_rsa_keys_unread() {
     assert_eq!((live.keys.len(), live.entries), (1, 2));
 }
 
+/// RSA keys that name another use, algorithm or operation, each with a
+/// modulus that fails if read: the four keys of the contract's
+/// `_keysForOtherUses`.
+const KEYS_FOR_OTHER_USES: &str = concat!(
+    r#"{"kty":"RSA","use":"enc","kid":"enc","n":"AAA+","e":"AQAB"},"#,
+    r#"{"kty":"RSA","alg":"RSA-OAEP","kid":"oaep","n":"AAA+","e":"AQAB"},"#,
+    r#"{"kty":"RSA","use":"sig","alg":"RS512","kid":"rs512","n":"AAA+","e":"AQAB"},"#,
+    r#"{"kty":"RSA","alg":"RS256","key_ops":["encrypt","wrapKey"],"kid":"ops","n":"AAA+","e":"AQAB"}"#,
+);
+
+/// The contract skips, unread, a key for another use, algorithm or
+/// operation, and reads one that leaves `use`, `alg` and `key_ops` out or
+/// allows `verify`, as Telegram's RSA key does.
+#[test]
+fn parse_jwks_skips_keys_for_another_use_unread() {
+    let others = format!(r#"{{"keys":[{KEYS_FOR_OTHER_USES}]}}"#);
+    let err = LiveKeys::try_from(others.as_bytes()).unwrap_err();
+    assert!(err.to_string().contains("EmptyKeySet"), "{err:#}");
+
+    let bare = format!(
+        r#"{{"kty":"RSA","kid":"bare","n":"{}","e":"AQAB"}}"#,
+        modulus(1)
+    );
+    let telegram = format!(
+        r#"{{"alg":"RS256","e":"AQAB","ext":true,"key_ops":["verify"],"kty":"RSA","n":"{}","kid":"oidc-1"}}"#,
+        modulus(2)
+    );
+    let body = format!(r#"{{"keys":[{KEYS_FOR_OTHER_USES},{bare},{telegram}]}}"#);
+    let live = LiveKeys::try_from(body.as_bytes()).unwrap();
+    let kids: Vec<&str> = live.keys.iter().map(|key| key.kid.as_str()).collect();
+    assert_eq!((kids, live.entries), (vec!["bare", "oidc-1"], 6));
+}
+
 #[test]
 fn parse_jwks_refuses_a_set_with_no_rsa_key() {
     let err =
