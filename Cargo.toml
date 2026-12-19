@@ -40,7 +40,7 @@ libid-transcript = "0.9"
 # `GoogleJwtRoots` verifies through the Notary Service (`rotate(bytes,bytes)
 # payable`, `quoteRotation()`), and it embeds the forge artifacts the e2e
 # deploys, which are not in git — so it cannot be taken from the repo.
-libid-contracts = "0.18"
+libid-contracts = "0.24"
 # Follows libid-contracts' and libid-signer's alloy line. The bindings and
 # the wallet take and return alloy types, so another major here would be a
 # second, incompatible `Provider`.
