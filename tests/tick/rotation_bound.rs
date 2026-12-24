@@ -8,7 +8,10 @@ use std::{
         RefCell,
     },
     collections::BTreeSet,
-    time::Duration,
+    time::{
+        Duration,
+        UNIX_EPOCH,
+    },
 };
 
 use alloy::{
@@ -268,7 +271,12 @@ impl Io for Backends {
                 .answers(target.issuer, &live.keys, self.now.get());
         let provider = ProviderBuilder::new().connect_mocked_client(asserter);
         JwtRoots::new(target.contract, &provider)
-            .read(target.issuer, live, THRESHOLD)
+            .read(
+                target.issuer,
+                live,
+                THRESHOLD,
+                UNIX_EPOCH + Duration::from_secs(self.now.get()),
+            )
             .await
     }
 

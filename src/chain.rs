@@ -18,7 +18,11 @@
 //! while the current reading still has runway) and its 7-day runway is fixed
 //! where `renewal_threshold_secs` is configurable — so the decision stays here.
 
-use std::time::Duration;
+use std::time::{
+    Duration,
+    SystemTime,
+    UNIX_EPOCH,
+};
 
 use crate::jwks::NotarizedSession;
 use alloy::{
@@ -152,6 +156,12 @@ impl RotateCalldata for NotarizedSession {
     }
 }
 
+/// The oldest latest block, by the host's clock, that a read trusts. Verdicts
+/// compare expiries against that block, so on a node that stopped following its
+/// chain no key would ever expire. The served chains average at most 13 s a
+/// block, and the holds and the renewal threshold run for hours and days.
+pub const MAX_BLOCK_AGE: Duration = Duration::from_secs(60 * 60);
+
 /// How long [`RootsContract::submit_rotation`] waits for the receipt. A rotation that lands
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -164,12 +174,14 @@ pub trait RootsContract {
     /// Read the trust state of this contract, `issuer`'s roots, for every
     /// live key of the issuer and classify it against the chain's clock. Fails
     /// when the contract would refuse any reading of `live`: it pins another host
-    /// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`.
+    /// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`. Fails
+    /// too when the latest block is older than [`MAX_BLOCK_AGE`] at `host_now`.
     async fn read(
         &self,
         issuer: Issuer,
         live: &LiveKeys,
         threshold: u64,
+        host_now: SystemTime,
     ) -> Result<RootsReading>;
 
     /// Submit `rotate(...)` to this contract with the Notary Fee attached and wait for
@@ -189,6 +201,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         issuer: Issuer,
         live: &LiveKeys,
         threshold: u64,
+        host_now: SystemTime,
     ) -> Result<RootsReading> {
         let roots = *self.address();
         let authority = self
@@ -210,6 +223,16 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             );
         }
         let now = self.provider().chain_now().await?;
+        let host_now = host_now
+            .duration_since(UNIX_EPOCH)
+            .context("the host's clock is before 1970")?;
+        let age = host_now.as_secs().saturating_sub(now);
+        if age > MAX_BLOCK_AGE.as_secs() {
+            bail!(
+                "the node's latest block is {age} s old, more than the {} s a read trusts",
+                MAX_BLOCK_AGE.as_secs()
+            );
+        }
         let mut keys = Vec::with_capacity(live.keys.len());
         let mut expiries = Vec::with_capacity(live.keys.len());
         for key in &live.keys {
