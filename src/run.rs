@@ -1,7 +1,10 @@
 //! The tick: poll → decide → (maybe) notarize → submit. Plus the read-only
 //! status table.
 
-use std::time::Duration;
+use std::time::{
+    Duration,
+    SystemTime,
+};
 
 use alloy::{
     primitives::{
@@ -115,7 +118,12 @@ impl Target<'_> {
     ) -> Result<RootsReading> {
         let provider = ProviderBuilder::new().connect_client(self.network.client()?);
         JwtRoots::new(self.contract, &provider)
-            .read(self.issuer, live, config.renewal_threshold_secs)
+            .read(
+                self.issuer,
+                live,
+                config.renewal_threshold_secs,
+                SystemTime::now(),
+            )
             .await
             .with_context(|| format!("reading {}", self.contract))
     }

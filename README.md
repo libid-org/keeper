@@ -18,6 +18,15 @@ are described in `Dockerfile`.
 When a network names no contract for an issuer, the keeper logs a warning at
 start with the network and the issuer.
 
+## A failed tick
+
+`once` exits non-zero when a read, a notarization or a send fails, when a gas
+signer is under its floor, and in one more case:
+
+- **An old chain.** The node's latest block is more than an hour older than
+  the host's clock. A local chain that mines only on demand gets there when
+  idle.
+
 ## Fee cap
 
 Each network entry sets `max_fee_per_gas`, the most wei per gas a send may
