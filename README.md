@@ -15,6 +15,9 @@ before the notary signs and reads again, a bounded number of times.
 Configuration is one `keeper.toml`; the container image and how to run it
 are described in `Dockerfile`.
 
+When a network names no contract for an issuer, the keeper logs a warning at
+start with the network and the issuer.
+
 ## Fee cap
 
 Each network entry sets `max_fee_per_gas`, the most wei per gas a send may
