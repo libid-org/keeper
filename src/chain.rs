@@ -308,12 +308,17 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
 #[cfg(feature = "test-helpers")]
 pub mod mock {
     use alloy::{
+        primitives::{
+            keccak256,
+            Bytes,
+            U256,
+        },
         rpc::types::Block,
         sol_types::SolValue,
         transports::mock::Asserter,
     };
 
-    use super::*;
+    use crate::jwks::Issuer;
 
     /// A mocked provider's answers for a roots contract.
     pub trait RootsAnswers {
