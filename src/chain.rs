@@ -70,6 +70,8 @@ use crate::{
 pub struct RootsReading {
     /// `(kid, verdict)` for every key the issuer currently publishes.
     pub keys: Vec<(String, KeyVerdict)>,
+    /// The renewal threshold, in seconds, the verdicts were made with.
+    pub threshold: u64,
     /// Moduli in the contract's current generation that the issuer no longer
     /// publishes. A rotation moves them to `previous`, where they lose trust
     /// after its grace period instead of at the next renewal.
@@ -97,12 +99,29 @@ impl RootsReading {
     /// dropped a key the current generation still lists and the drop hold
     /// has passed.
     pub fn needs_rotation(&self) -> bool {
-        let restoring = self.restore_held_until.is_some();
         self.capped_until.is_none()
             && ((self.held_until.is_none() && !self.dropped.is_empty())
-                || self.keys.iter().any(|(kid, v)| {
-                    v.needs_rotation() && !(restoring && self.restored.contains(kid))
-                }))
+                || self.unheld().any(KeyVerdict::needs_rotation))
+    }
+
+    /// True outside the rotation cap when a key that no hold covers is not
+    /// trusted, or its renewal has been due for longer than [`DROP_HOLD`]. An
+    /// early renewal and a dropped key can wait for a later tick: the contract
+    /// still trusts every key the issuer publishes.
+    pub fn is_overdue(&self) -> bool {
+        self.capped_until.is_none()
+            && self
+                .unheld()
+                .any(|verdict| verdict.is_overdue(self.threshold, DROP_HOLD))
+    }
+
+    /// The verdicts on the keys the restore hold does not cover.
+    fn unheld(&self) -> impl Iterator<Item = &KeyVerdict> {
+        let restoring = self.restore_held_until.is_some();
+        self.keys
+            .iter()
+            .filter(move |(kid, _)| !(restoring && self.restored.contains(kid)))
+            .map(|(_, verdict)| verdict)
     }
 }
 
@@ -282,6 +301,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .collect();
         Ok(RootsReading {
             keys,
+            threshold,
             dropped,
             held_until: hold_end(current.observedAt, now, DROP_HOLD),
             restored,

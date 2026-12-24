@@ -21,8 +21,13 @@ start with the network and the issuer.
 ## A failed tick
 
 `once` exits non-zero when a read, a notarization or a send fails, when a gas
-signer is under its floor, and in one more case:
+signer is under its floor, and in two more cases:
 
+- **A reading of another key set.** An issuer's backends can disagree, so the
+  notarized reading can differ from the poll. The keeper then submits nothing.
+  The tick fails if a published key is not trusted on chain, or if its renewal
+  has been due for more than 6 hours. A key published within the hour can fail
+  one tick this way.
 - **An old chain.** The node's latest block is more than an hour older than
   the host's clock. A local chain that mines only on demand gets there when
   idle.
