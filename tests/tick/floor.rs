@@ -107,6 +107,7 @@ impl Io for Payer {
         };
         Ok(RootsReading {
             keys: vec![("k1".into(), verdict)],
+            threshold: 1,
             dropped: Vec::new(),
             held_until: None,
             restored: Vec::new(),

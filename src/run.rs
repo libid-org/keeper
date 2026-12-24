@@ -257,6 +257,7 @@ pub trait Io {
 
         // ── decide ──────────────────────────────────────────────────────────────
         let mut needy: Vec<&Target> = Vec::new();
+        let mut overdue: Vec<&str> = Vec::new();
         for target in targets {
             let (network, contract) = (&target.network.name, target.contract);
             match self.read(target, &live).await {
@@ -315,6 +316,9 @@ pub trait Io {
                             );
                         }
                         needy.push(target);
+                        if reading.is_overdue() {
+                            overdue.push(network);
+                        }
                     } else {
                         tracing::info!(
                             network = %network,
@@ -360,6 +364,7 @@ pub trait Io {
         // two sets. A rotation is paid only with a reading of the set it was
         // decided on: a restore read from the lagging backend would refresh the
         // dropped set and leave the restored key where it was, at a fee per tick.
+        // The tick fails for each contract that cannot wait for a later one.
         match LiveKeys::try_from(&reading.body[..]) {
             Ok(notarized) if notarized.same_moduli(&live) => {}
             Ok(notarized) => {
@@ -367,8 +372,10 @@ pub trait Io {
                     issuer = %issuer,
                     polled = ?live.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
                     notarized = ?notarized.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
+                    ?overdue,
                     "the notarized reading lists another key set than the poll; submitting nothing this tick"
                 );
+                outcome.errors += overdue.len();
                 return;
             }
             Err(e) => {

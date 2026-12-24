@@ -209,6 +209,18 @@ impl KeyVerdict {
         !matches!(self, Self::Fresh { .. })
     }
 
+    /// True when the contract does not trust this key, or when its renewal
+    /// has been due under `threshold` for longer than `grace`.
+    pub fn is_overdue(&self, threshold: u64, grace: Duration) -> bool {
+        match self {
+            Self::Untrusted | Self::Expired => true,
+            Self::Expiring { secs_left } => {
+                threshold.saturating_sub(*secs_left) > grace.as_secs()
+            }
+            Self::Fresh { .. } => false,
+        }
+    }
+
     /// Stable label for logs and the status table.
     pub fn label(&self) -> &'static str {
         match self {
