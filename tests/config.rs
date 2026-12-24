@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use alloy::primitives::U256;
+use alloy::primitives::{
+    Address,
+    U256,
+};
 use keeper::{
     config::KeeperConfig,
     jwks::Issuer,
@@ -92,7 +95,7 @@ fn network_file_reads_both_spellings_of_the_roots_address() {
         assert_eq!(networks[0].name, "local-dev", "{era}");
         assert_eq!(
             networks[0].google_jwt_roots,
-            Some(ADDRESS.parse::<alloy::primitives::Address>().unwrap()),
+            Some(ADDRESS.parse::<Address>().unwrap()),
             "{era}"
         );
     }

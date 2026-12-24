@@ -10,6 +10,10 @@ use keeper::{
     },
     KeeperConfig,
 };
+use tokio::{
+    net::TcpListener,
+    time::sleep,
+};
 
 fn base_config() -> KeeperConfig {
     toml::from_str("").unwrap()
@@ -45,11 +49,11 @@ fn missing_proof_source_is_an_error() {
 /// tick.
 #[tokio::test]
 async fn a_silent_notary_times_the_session_out() {
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();
     tokio::spawn(async move {
         let _held = listener.accept().await;
-        tokio::time::sleep(Duration::from_secs(10)).await;
+        sleep(Duration::from_secs(10)).await;
     });
     let read = read_once(&addr, Issuer::Telegram, Duration::from_millis(200));
     assert!(read.await.unwrap().is_none());

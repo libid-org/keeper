@@ -105,7 +105,7 @@ impl RootsReading {
 /// A provider's view of the chain's clock.
 ///
 /// Its future carries no `Send` bound: nothing awaits it across threads.
-#[allow(async_fn_in_trait)]
+#[expect(async_fn_in_trait, reason = "nothing awaits its futures across threads")]
 pub trait ChainClock {
     /// The latest block timestamp — the clock the contract compares expiries
     /// against, so decisions use it instead of the keeper host's wall clock.
@@ -159,7 +159,7 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// A roots contract: its trust state, read, and its rotation, sent.
 ///
 /// Its futures carry no `Send` bound: nothing awaits them across threads.
-#[allow(async_fn_in_trait)]
+#[expect(async_fn_in_trait, reason = "nothing awaits its futures across threads")]
 pub trait RootsContract {
     /// Read the trust state of this contract, `issuer`'s roots, for every
     /// live key of the issuer and classify it against the chain's clock. Fails

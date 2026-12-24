@@ -21,6 +21,7 @@ use alloy::{
         TransportFut,
     },
 };
+use tokio::time::timeout;
 use tower::{
     Layer,
     Service,
@@ -70,7 +71,7 @@ where
         let limit = self.limit;
         let answer = self.inner.call(request);
         Box::pin(async move {
-            tokio::time::timeout(limit, answer)
+            timeout(limit, answer)
                 .await
                 .map_err(|_| TransportErrorKind::custom(Unanswered(limit)))?
         })

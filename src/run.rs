@@ -20,6 +20,7 @@ use anyhow::{
 };
 use libid_contracts::bindings::ceremony::GoogleJwtRoots as JwtRoots;
 use libid_signer::SignerSource;
+use reqwest::Client;
 
 use crate::{
     chain::{
@@ -77,7 +78,7 @@ impl Issuer {
     /// `jwks` holds the two together. reqwest decompresses what Telegram
     /// compresses.
     async fn fetch_keys(self) -> Result<LiveKeys> {
-        let client = reqwest::Client::builder()
+        let client = Client::builder()
             .timeout(POLL_TIMEOUT)
             .connect_timeout(POLL_CONNECT_TIMEOUT)
             .build()
@@ -166,7 +167,7 @@ fn targets(networks: &[ResolvedNetwork], issuer: Issuer) -> Vec<Target<'_>> {
 /// keeper implements it for the live endpoints and its suites for their
 /// doubles; nothing awaits its futures across threads, so they carry no `Send`
 /// bound.
-#[allow(async_fn_in_trait)]
+#[expect(async_fn_in_trait, reason = "nothing awaits its futures across threads")]
 pub trait Io {
     /// `issuer`'s live key set, over plain HTTPS.
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys>;
