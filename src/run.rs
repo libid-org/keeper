@@ -175,7 +175,10 @@ fn targets(networks: &[ResolvedNetwork], issuer: Issuer) -> Vec<Target<'_>> {
 /// keeper implements it for the live endpoints and its suites for their
 /// doubles; nothing awaits its futures across threads, so they carry no `Send`
 /// bound.
-#[expect(async_fn_in_trait, reason = "nothing awaits its futures across threads")]
+#[expect(
+    async_fn_in_trait,
+    reason = "nothing awaits its futures across threads"
+)]
 pub trait Io {
     /// `issuer`'s live key set, over plain HTTPS.
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys>;

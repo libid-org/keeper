@@ -53,6 +53,7 @@ use std::path::{
 use alloy::{
     primitives::{
         Address,
+        Bytes,
         U256,
     },
     providers::{
@@ -77,7 +78,10 @@ use libid_crypto::{
     recover_eth_claim,
 };
 use libid_signer::SignerSource;
-use serde::Deserialize;
+use serde::{
+    Deserialize,
+    Serialize,
+};
 
 /// Anvil's dev key #0 -- pays gas and the Notary Fee.
 const GAS_KEY: &str = "ac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80";
@@ -145,6 +149,20 @@ struct DeclaredStack {
 #[derive(Deserialize)]
 struct DeclaredContracts {
     notary_service: Address,
+}
+
+/// The record `KEEPER_E2E_CAPTURE` names a file for: what a contract test
+/// needs to verify it, and when and from where it was read.
+#[derive(Serialize)]
+struct CapturedRecord {
+    attested_data: Bytes,
+    /// Unix seconds.
+    captured_at: u64,
+    /// The notary's stamp, in unix seconds.
+    created_at: u64,
+    endpoint: String,
+    notary: Address,
+    notary_signature: Bytes,
 }
 
 /// The notary's `createdAt`: bytes 32..40 of the platform-ceremonies
@@ -238,6 +256,7 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
             .await
             .expect("real notarized session")
             .session;
+        let created_at = created_at(&session.attested_data);
         let digest = libid_crypto::keccak256(&session.attested_data);
         let recovered = Address::from(pubkey_to_eth_address(
             &recover_eth_claim(&session.notary_signature, &digest).unwrap(),
@@ -246,17 +265,17 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
             recovered, trusted,
             "the captured record must be the notary's"
         );
-        let record = serde_json::json!({
-            "notary": format!("{recovered:#x}"),
-            "created_at": created_at(&session.attested_data),
-            "attested_data": format!("0x{}", hex::encode(&session.attested_data)),
-            "notary_signature": format!("0x{}", hex::encode(&session.notary_signature)),
-            "endpoint": issuer.url(),
-            "captured_at": std::time::SystemTime::now()
+        let record = CapturedRecord {
+            attested_data: session.attested_data.into(),
+            captured_at: std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()
                 .as_secs(),
-        });
+            created_at,
+            endpoint: issuer.url(),
+            notary: recovered,
+            notary_signature: session.notary_signature.into(),
+        };
         std::fs::write(&out, serde_json::to_vec_pretty(&record).unwrap()).unwrap();
     }
 
