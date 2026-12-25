@@ -209,6 +209,11 @@ impl KeyVerdict {
         !matches!(self, Self::Fresh { .. })
     }
 
+    /// True while the contract trusts this key.
+    pub fn is_trusted(&self) -> bool {
+        !matches!(self, Self::Untrusted | Self::Expired)
+    }
+
     /// True when the contract does not trust this key, or when its renewal
     /// has been due under `threshold` for longer than `grace`.
     pub fn is_overdue(&self, threshold: u64, grace: Duration) -> bool {

@@ -104,15 +104,26 @@ impl RootsReading {
                 || self.unheld().any(KeyVerdict::needs_rotation))
     }
 
-    /// True outside the rotation cap when a key that no hold covers is not
-    /// trusted, or its renewal has been due for longer than [`DROP_HOLD`]. An
-    /// early renewal and a dropped key can wait for a later tick: the contract
-    /// still trusts every key the issuer publishes.
+    /// True when a key the issuer publishes is not trusted, whatever holds, or
+    /// when outside the rotation cap the renewal of one that no hold covers has
+    /// been due for longer than [`DROP_HOLD`]. An early renewal and a dropped
+    /// key can wait for a later tick: the contract still trusts every key the
+    /// issuer publishes.
     pub fn is_overdue(&self) -> bool {
-        self.capped_until.is_none()
-            && self
-                .unheld()
-                .any(|verdict| verdict.is_overdue(self.threshold, DROP_HOLD))
+        self.untrusted().next().is_some()
+            || (self.capped_until.is_none()
+                && self
+                    .unheld()
+                    .any(|verdict| verdict.is_overdue(self.threshold, DROP_HOLD)))
+    }
+
+    /// Kids of the keys the issuer publishes that the contract does not trust:
+    /// their sign-ins fail.
+    pub fn untrusted(&self) -> impl Iterator<Item = &str> {
+        self.keys
+            .iter()
+            .filter(|(_, verdict)| !verdict.is_trusted())
+            .map(|(kid, _)| kid.as_str())
     }
 
     /// The verdicts on the keys the restore hold does not cover.
