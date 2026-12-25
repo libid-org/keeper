@@ -2,10 +2,7 @@
 //! one transaction for each nonce: one decision pays one fee.
 
 use std::{
-    future::{
-        ready,
-        Ready,
-    },
+    future::ready,
     sync::{
         Arc,
         Mutex,
@@ -55,7 +52,10 @@ use alloy::{
         SolCall,
         SolValue,
     },
-    transports::TransportError,
+    transports::{
+        TransportError,
+        TransportFut,
+    },
 };
 use anyhow::Result;
 use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
@@ -197,11 +197,12 @@ impl Node {
                     return Self::refusal("nonce too low");
                 }
                 // The tenth go-ethereum asks a replacement for.
-                let bar = chain
-                    .pending
-                    .as_ref()
-                    .filter(|held| held.nonce() == sent.nonce())
-                    .map_or(0, |held| held.max_fee_per_gas() * 11 / 10);
+                let bar = match &chain.pending {
+                    Some(held) if held.nonce() == sent.nonce() => {
+                        held.max_fee_per_gas() * 11 / 10
+                    }
+                    _ => 0,
+                };
                 if sent.max_fee_per_gas() < bar {
                     return Self::refusal("replacement transaction underpriced");
                 }
@@ -230,7 +231,7 @@ impl Node {
 impl Service<RequestPacket> for Node {
     type Response = ResponsePacket;
     type Error = TransportError;
-    type Future = Ready<Result<ResponsePacket, TransportError>>;
+    type Future = TransportFut<'static>;
 
     fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<Result<(), TransportError>> {
         Poll::Ready(Ok(()))
@@ -240,10 +241,9 @@ impl Service<RequestPacket> for Node {
         let RequestPacket::Single(request) = packet else {
             panic!("the keeper sends no batches");
         };
-        ready(Ok(ResponsePacket::Single(Response {
-            id: request.id().clone(),
-            payload: self.answer(&request),
-        })))
+        let payload = self.answer(&request);
+        let id = request.id().clone();
+        Box::pin(ready(Ok(ResponsePacket::Single(Response { id, payload }))))
     }
 }
 
