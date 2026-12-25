@@ -464,10 +464,10 @@ impl Quote {
         }
     }
 
-    /// `times` this quote, at most `cap`. The quoted tip is a wei or more, also
-    /// where nobody tips, so it rises too.
+    /// `times` this quote, at most `cap`. A quote of 0 counts as a wei, so it
+    /// rises too.
     fn raised(self, times: u128, cap: u128) -> Self {
-        let raise = |wei: u128| wei.saturating_mul(times).min(cap);
+        let raise = |wei: u128| wei.max(1).saturating_mul(times).min(cap);
         match self {
             Self::Tipped { fee, tip } => Self::Tipped {
                 fee: raise(fee),

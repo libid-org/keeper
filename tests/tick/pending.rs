@@ -357,6 +357,8 @@ async fn a_pending_rotation_is_replaced_not_joined() {
             legacy(BASE_FEE),
             (2 * BASE_FEE, 2 * BASE_FEE),
         ),
+        // A chain on which gas is free.
+        (legacy(0), legacy(0), (2, 2)),
     ];
     for (first, then, paid) in cases {
         let node = Node::asking(first);
