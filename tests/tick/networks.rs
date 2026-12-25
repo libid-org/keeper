@@ -51,7 +51,8 @@ use crate::rotation_bound::body;
 const SILENT: &str = "silent";
 const OTHER: &str = "other";
 
-/// Two networks whose reads, and whose sends, each end only once both began.
+/// Two networks whose first reads, and whose Google sends, end only once both
+/// began.
 struct Pair {
     reads: Barrier,
     sends: Barrier,
@@ -97,9 +98,11 @@ impl Io for Pair {
     }
 
     async fn read(&self, _target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
-        self.reads.wait().await;
-        let due = self.read.get() < 2 * self.due_readings;
-        self.read.set(self.read.get() + 1);
+        let earlier = self.read.replace(self.read.get() + 1);
+        if earlier < 2 {
+            self.reads.wait().await;
+        }
+        let due = earlier < 2 * self.due_readings;
         let verdict = if due {
             KeyVerdict::Untrusted
         } else {
