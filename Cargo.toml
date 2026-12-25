@@ -57,6 +57,7 @@ alloy = { version = "2", features = [
 anyhow = "1"
 base64 = "0.23"
 clap = { version = "4", features = ["derive", "env"] }
+futures = { version = "0.3", default-features = false, features = ["alloc"] }
 hex = "0.4"
 humantime-serde = "1"
 num-bigint = "0.5"
@@ -98,6 +99,8 @@ test-helpers = []
 [dev-dependencies]
 keeper = { path = ".", features = ["test-helpers"] }
 tempfile = "3"
+# `test-util` pauses the clock of the tests that wait out a receipt.
+tokio = { version = "1", features = ["sync", "test-util"] }
 
 # libid-tlsn's own manifest names libid-transcript by path, which a git
 # checkout resolves to the git copy. This points it at the crates.io release

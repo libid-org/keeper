@@ -294,7 +294,12 @@ impl Io for Backends {
         })
     }
 
-    async fn submit(&self, _target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
+    async fn submit(
+        &self,
+        _target: &Target<'_>,
+        calldata: Vec<u8>,
+        _block: u64,
+    ) -> Result<()> {
         let call = rotateCall::abi_decode(&calldata)?;
         let moduli = LiveKeys::try_from(&call.attestedData[..])?
             .keys

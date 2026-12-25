@@ -30,14 +30,19 @@ use alloy::{
     network::TransactionBuilder,
     primitives::{
         keccak256,
+        Address,
         Bytes,
         TxHash,
         B256,
         U256,
     },
-    providers::Provider,
+    providers::{
+        PendingTransactionError,
+        Provider,
+    },
     rpc::types::TransactionRequest,
     sol_types::SolCall,
+    transports::TransportError,
 };
 use anyhow::{
     bail,
@@ -68,6 +73,9 @@ use crate::{
 /// The verdicts for one roots contract, one entry per live issuer key.
 #[derive(Debug, Clone)]
 pub struct RootsReading {
+    /// The number of the block the verdicts, the key lists and the clock were
+    /// read at.
+    pub block: u64,
     /// `(kid, verdict)` for every key the issuer currently publishes.
     pub keys: Vec<(String, KeyVerdict)>,
     /// The renewal threshold, in seconds, the verdicts were made with.
@@ -130,19 +138,20 @@ impl RootsReading {
 /// Its future carries no `Send` bound: nothing awaits it across threads.
 #[allow(async_fn_in_trait)]
 pub trait ChainClock {
-    /// The latest block timestamp — the clock the contract compares expiries
-    /// against, so decisions use it instead of the keeper host's wall clock.
-    async fn chain_now(&self) -> Result<u64>;
+    /// The latest block's number and timestamp — the clock the contract compares
+    /// expiries against, so decisions use it instead of the keeper host's wall
+    /// clock.
+    async fn chain_now(&self) -> Result<(u64, u64)>;
 }
 
 impl<P: Provider> ChainClock for P {
-    async fn chain_now(&self) -> Result<u64> {
+    async fn chain_now(&self) -> Result<(u64, u64)> {
         let block = self
             .get_block_by_number(BlockNumberOrTag::Latest)
             .await
             .context("fetching latest block")?
             .context("chain has no latest block")?;
-        Ok(block.header.timestamp)
+        Ok((block.header.number, block.header.timestamp))
     }
 }
 
@@ -185,6 +194,30 @@ pub const MAX_BLOCK_AGE: Duration = Duration::from_secs(60 * 60);
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// What a send multiplies the node's fee quote by, one try after the other,
+/// while the node keeps an earlier transaction of the same nonce. Nodes ask a
+/// replacement for a tenth more than the fee of the one it replaces, which no
+/// call tells on every chain.
+const RAISES: [u128; 4] = [1, 2, 4, 8];
+
+/// The words of a node that keeps the transaction it has: go-ethereum and reth
+/// say `replacement transaction underpriced`, Nethermind `ReplacementNotAllowed`,
+/// Erigon `could not replace existing tx`, Monad `An existing transaction had
+/// higher priority`.
+const KEPT: [&str; 3] = ["underpriced", "replace", "existing transaction"];
+
+/// A rotation the node may hold or have mined, with no receipt to say which.
+/// Until one does, another send of the same signer takes its nonce.
+#[derive(Debug, thiserror::Error)]
+pub enum Unconfirmed {
+    /// The send got no answer.
+    #[error("rotate() send got no answer")]
+    Send(#[source] TransportError),
+    /// The node took the transaction, and no receipt came.
+    #[error("rotate() was sent as {0}, and its receipt failed")]
+    Receipt(TxHash, #[source] PendingTransactionError),
+}
+
 /// A roots contract: its trust state, read, and its rotation, sent.
 ///
 /// Its futures carry no `Send` bound: nothing awaits them across threads.
@@ -211,7 +244,18 @@ pub trait RootsContract {
     /// exactly `quoteRotation()` (the Notary Service's current `fee()`), so a fee
     /// change between the decision and the submission would otherwise revert
     /// with `WrongValue` after the MPC-TLS session was already paid for.
-    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)>;
+    ///
+    /// The nonce is the number of transactions of `sender` that `block`, the
+    /// one the rotation was decided at, holds. A rotation still pending has
+    /// that nonce too, so this one replaces it, at a raised fee
+    /// ([`RAISES`]); one that landed after `block` makes the send invalid. Either way one
+    /// decision pays one fee.
+    async fn submit_rotation(
+        &self,
+        calldata: Vec<u8>,
+        sender: Address,
+        block: u64,
+    ) -> Result<(TxHash, u64)>;
 }
 
 impl<P: Provider> RootsContract for JwtRootsInstance<P> {
@@ -241,7 +285,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                 live.entries
             );
         }
-        let now = self.provider().chain_now().await?;
+        let (block, now) = self.provider().chain_now().await?;
         let host_now = host_now
             .duration_since(UNIX_EPOCH)
             .context("the host's clock is before 1970")?;
@@ -257,6 +301,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         for key in &live.keys {
             let expiry = self
                 .trustedHashExpiresAt(key.modulus_hash)
+                .block(block.into())
                 .call()
                 .await
                 .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
@@ -266,6 +311,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         }
         let generations = self
             .currentKeys()
+            .block(block.into())
             .call()
             .await
             .context("currentKeys() failed")?;
@@ -300,6 +346,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .filter(|modulus| !live.keys.iter().any(|key| key.modulus_hash == *modulus))
             .collect();
         Ok(RootsReading {
+            block,
             keys,
             threshold,
             dropped,
@@ -310,27 +357,65 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         })
     }
 
-    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)> {
+    async fn submit_rotation(
+        &self,
+        calldata: Vec<u8>,
+        sender: Address,
+        block: u64,
+    ) -> Result<(TxHash, u64)> {
         let roots = *self.address();
+        let provider = self.provider();
         let fee = self
             .quoteRotation()
             .call()
             .await
             .context("quoteRotation() failed")?;
-        tracing::info!(contract = %roots, fee_wei = %fee, "rotate() costs the Notary Fee");
+        let nonce = provider
+            .get_transaction_count(sender)
+            .number(block)
+            .await
+            .context("reading the gas signer's nonce")?;
+        tracing::info!(contract = %roots, fee_wei = %fee, nonce, "rotate() costs the Notary Fee");
         let tx = TransactionRequest::default()
             .with_to(roots)
             .with_value(fee)
-            .with_input(Bytes::from(calldata));
-        let receipt = self
-            .provider()
-            .send_transaction(tx)
-            .await
-            .context("rotate() send failed")?
+            .with_input(Bytes::from(calldata))
+            .with_nonce(nonce);
+        let mut raises = RAISES.into_iter();
+        let mut raise = raises.next().unwrap_or(1);
+        let sent = loop {
+            let mut tx = tx.clone();
+            if raise > 1 {
+                let quote = provider
+                    .estimate_eip1559_fees()
+                    .await
+                    .context("quoting the fee of a replacement")?;
+                tx = tx
+                    .with_max_fee_per_gas(quote.max_fee_per_gas.saturating_mul(raise))
+                    .with_max_priority_fee_per_gas(
+                        quote.max_priority_fee_per_gas.saturating_mul(raise),
+                    );
+            }
+            match provider.send_transaction(tx).await {
+                Ok(sent) => break sent,
+                Err(error) if error.is_transport_error() => {
+                    bail!(Unconfirmed::Send(error));
+                }
+                Err(error) => match raises.next() {
+                    Some(next) if error.keeps_an_earlier() => {
+                        tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
+                        raise = next;
+                    }
+                    _ => return Err(error).context("rotate() send failed"),
+                },
+            }
+        };
+        let tx_hash = *sent.tx_hash();
+        let receipt = sent
             .with_timeout(Some(RECEIPT_TIMEOUT))
             .get_receipt()
             .await
-            .context("rotate() receipt failed")?;
+            .map_err(|error| Unconfirmed::Receipt(tx_hash, error))?;
         if !receipt.status() {
             bail!(
                 "rotate() reverted on chain (tx {})",
@@ -338,6 +423,21 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             );
         }
         Ok((receipt.transaction_hash, receipt.gas_used))
+    }
+}
+
+/// What a node's refusal of a send says of the transaction it has.
+trait Refusal {
+    /// True when the node keeps an earlier transaction of the same nonce.
+    fn keeps_an_earlier(&self) -> bool;
+}
+
+impl Refusal for TransportError {
+    fn keeps_an_earlier(&self) -> bool {
+        self.as_error_resp().is_some_and(|refusal| {
+            let words = refusal.message.to_lowercase();
+            KEPT.iter().any(|kept| words.contains(kept))
+        })
     }
 }
 

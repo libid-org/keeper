@@ -4,6 +4,8 @@
 mod fee_cap;
 mod floor;
 mod issuers;
+mod networks;
+mod pending;
 mod rotation_bound;
 
 use std::time::Duration;
@@ -130,7 +132,7 @@ async fn a_failed_submission_names_no_endpoint() {
         issuer: Issuer::Google,
         contract: Address::ZERO,
     };
-    let error = target.submit(Vec::new()).await.unwrap_err();
+    let error = target.submit(Vec::new(), 0).await.unwrap_err();
     let message = format!("{error:#} {error:?}");
     assert!(message.contains("quoteRotation() failed"), "{message}");
     assert!(message.contains("error sending request"), "{message}");

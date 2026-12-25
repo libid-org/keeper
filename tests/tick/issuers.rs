@@ -76,6 +76,7 @@ impl Io for Both {
 
     async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
         Ok(RootsReading {
+            block: 0,
             keys: vec![(
                 live.keys[0].kid.clone(),
                 KeyVerdict::Expiring {
@@ -106,7 +107,12 @@ impl Io for Both {
         })
     }
 
-    async fn submit(&self, target: &Target<'_>, _calldata: Vec<u8>) -> Result<()> {
+    async fn submit(
+        &self,
+        target: &Target<'_>,
+        _calldata: Vec<u8>,
+        _block: u64,
+    ) -> Result<()> {
         self.submitted.borrow_mut().push(target.issuer);
         Ok(())
     }

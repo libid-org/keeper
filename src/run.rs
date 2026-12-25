@@ -1,9 +1,12 @@
 //! The tick: poll → decide → (maybe) notarize → submit. Plus the read-only
 //! status table.
 
-use std::time::{
-    Duration,
-    SystemTime,
+use std::{
+    collections::BTreeSet,
+    time::{
+        Duration,
+        SystemTime,
+    },
 };
 
 use alloy::{
@@ -21,6 +24,7 @@ use anyhow::{
     Context,
     Result,
 };
+use futures::future::join_all;
 use libid_contracts::bindings::ceremony::GoogleJwtRoots as JwtRoots;
 use libid_signer::SignerSource;
 
@@ -29,6 +33,7 @@ use crate::{
         RootsContract,
         RootsReading,
         RotateCalldata,
+        Unconfirmed,
     },
     config::{
         KeeperConfig,
@@ -59,6 +64,9 @@ pub struct TickOutcome {
     pub errors: usize,
     /// Networks whose gas signer holds less than the network's floor.
     pub under_floor: usize,
+    /// Networks with a rotation sent and not confirmed. Another send of the
+    /// gas signer would replace it, so the tick sends no more there.
+    pub unconfirmed: BTreeSet<String>,
 }
 
 impl TickOutcome {
@@ -72,6 +80,10 @@ impl TickOutcome {
 /// How long the plain-HTTPS poll may take, and its connect.
 const POLL_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long one network's read may take, all its calls together, so that a
+/// slow one leaves the tick its time.
+const READ_LIMIT: Duration = Duration::from_secs(90);
 
 impl Issuer {
     /// Fetch this issuer's live JWKS over plain HTTPS. The poll and the proof must
@@ -117,20 +129,23 @@ impl Target<'_> {
         live: &LiveKeys,
     ) -> Result<RootsReading> {
         let provider = ProviderBuilder::new().connect_client(self.network.client()?);
-        JwtRoots::new(self.contract, &provider)
-            .read(
-                self.issuer,
-                live,
-                config.renewal_threshold_secs,
-                SystemTime::now(),
-            )
+        let roots = JwtRoots::new(self.contract, &provider);
+        let read = roots.read(
+            self.issuer,
+            live,
+            config.renewal_threshold_secs,
+            SystemTime::now(),
+        );
+        tokio::time::timeout(READ_LIMIT, read)
             .await
+            .with_context(|| format!("no whole reading within {READ_LIMIT:?}"))
+            .flatten()
             .with_context(|| format!("reading {}", self.contract))
     }
 
-    /// Submit one rotation with the network's gas signer, which also pays
-    /// the Notary Fee.
-    pub async fn submit(&self, calldata: Vec<u8>) -> Result<()> {
+    /// Submit one rotation, decided at `block`, with the network's gas signer,
+    /// which also pays the Notary Fee.
+    pub async fn submit(&self, calldata: Vec<u8>, block: u64) -> Result<()> {
         let network = self.network;
         let (wallet, sender) = network.payer().await?;
         let provider = network.sender(wallet, network.client()?)?;
@@ -141,7 +156,7 @@ impl Target<'_> {
             "submitting rotate()"
         );
         let (tx_hash, gas_used) = JwtRoots::new(self.contract, &provider)
-            .submit_rotation(calldata)
+            .submit_rotation(calldata, sender, block)
             .await?;
         tracing::info!(
             network = %network.name,
@@ -182,8 +197,14 @@ pub trait Io {
     async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading>;
     /// One notarized reading of the endpoint `poll` reads.
     async fn notarize(&self, issuer: Issuer) -> Result<NotarizedJwks>;
-    /// One `rotate` on `target`, with the Notary Fee attached.
-    async fn submit(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()>;
+    /// One `rotate` on `target`, decided at `block`, with the Notary Fee
+    /// attached.
+    async fn submit(
+        &self,
+        target: &Target<'_>,
+        calldata: Vec<u8>,
+        block: u64,
+    ) -> Result<()>;
     /// The balance of `network`'s gas signer.
     async fn balance(&self, network: &ResolvedNetwork) -> Result<U256>;
 
@@ -198,11 +219,15 @@ pub trait Io {
                 self.rotate(issuer, &targets, dry_run, &mut outcome).await;
             }
         }
-        for network in networks {
-            let Some(floor) = network.balance_floor else {
-                continue;
-            };
-            match self.balance(network).await {
+        let floors = networks
+            .iter()
+            .filter_map(|network| Some((network, network.balance_floor?)));
+        let balances =
+            join_all(floors.map(async |(network, floor)| {
+                (network, floor, self.balance(network).await)
+            }));
+        for (network, floor, balance) in balances.await {
+            match balance {
                 Ok(balance) if balance < floor => {
                     tracing::error!(
                         network = %network.name,
@@ -258,9 +283,10 @@ pub trait Io {
         // ── decide ──────────────────────────────────────────────────────────────
         let mut needy: Vec<&Target> = Vec::new();
         let mut overdue: Vec<&str> = Vec::new();
-        for target in targets {
+        let readings = join_all(targets.iter().map(|target| self.read(target, &live)));
+        for (target, reading) in targets.iter().zip(readings.await) {
             let (network, contract) = (&target.network.name, target.contract);
-            match self.read(target, &live).await {
+            match reading {
                 Ok(reading) => {
                     outcome.contracts_read += 1;
                     for modulus in &reading.dropped {
@@ -391,9 +417,26 @@ pub trait Io {
         let calldata = reading.session.rotate_calldata();
 
         // ── submit ──────────────────────────────────────────────────────────────
-        for target in needy {
-            match self.submit(target, calldata.clone()).await {
-                Ok(()) => outcome.rotations_submitted += 1,
+        needy.retain(|target| {
+            let waits = outcome.unconfirmed.contains(&target.network.name);
+            if waits {
+                tracing::warn!(
+                    network = %target.network.name,
+                    contract = %target.contract,
+                    "nothing more is sent here: an earlier rotation of this tick is unconfirmed"
+                );
+            }
+            !waits
+        });
+        let rotated = join_all(
+            needy
+                .iter()
+                .map(|target| self.rotate_if_due(target, &live, calldata.clone())),
+        );
+        for (target, rotated) in needy.iter().zip(rotated.await) {
+            match rotated {
+                Ok(true) => outcome.rotations_submitted += 1,
+                Ok(false) => {}
                 Err(e) => {
                     tracing::warn!(
                         network = %target.network.name,
@@ -402,9 +445,34 @@ pub trait Io {
                         "rotation submission failed"
                     );
                     outcome.errors += 1;
+                    if e.is::<Unconfirmed>() {
+                        outcome.unconfirmed.insert(target.network.name.clone());
+                    }
                 }
             }
         }
+    }
+
+    /// Reads `target` again and submits the rotation when it is still due;
+    /// answers whether it did. One sent by an earlier tick may have landed
+    /// while the notary's session ran.
+    async fn rotate_if_due(
+        &self,
+        target: &Target<'_>,
+        live: &LiveKeys,
+        calldata: Vec<u8>,
+    ) -> Result<bool> {
+        let reading = self.read(target, live).await?;
+        if !reading.needs_rotation() {
+            tracing::info!(
+                network = %target.network.name,
+                contract = %target.contract,
+                "a rotation landed meanwhile; submitting none"
+            );
+            return Ok(false);
+        }
+        self.submit(target, calldata, reading.block).await?;
+        Ok(true)
     }
 }
 
@@ -426,8 +494,13 @@ impl Io for Live<'_> {
         ProofSource::from_config(self.config)?.obtain(issuer).await
     }
 
-    async fn submit(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
-        target.submit(calldata).await
+    async fn submit(
+        &self,
+        target: &Target<'_>,
+        calldata: Vec<u8>,
+        block: u64,
+    ) -> Result<()> {
+        target.submit(calldata, block).await
     }
 
     async fn balance(&self, network: &ResolvedNetwork) -> Result<U256> {

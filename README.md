@@ -53,6 +53,11 @@ fee plus the priority fee (a legacy fill: the node's gas price). So set the
 cap to at least twice the highest base fee a rotation should still go through
 at; the fee actually paid stays near the base fee plus the priority fee.
 
+A rotation still pending from an earlier tick is replaced, never sent beside:
+the next one takes the same nonce, at two, four or eight times the quoted fees
+where the node asks for more than the first one's, and never above the cap. A
+network with a rotation sent and not confirmed gets no other send in that tick.
+
 A tick sends at
 most one rotation per roots contract, so on an hourly schedule a roots
 contract's gas costs at most 24 × the rotation's gas limit × the cap a day,

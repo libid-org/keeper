@@ -54,21 +54,26 @@ struct Spike {
 
 impl Spike {
     /// `rotate()` through the network's sender, answered in the order
-    /// the send asks: the Notary Fee, the gas limit, the fee quote, the
-    /// nonce, the chain id.
-    async fn rotate(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
+    /// the send asks: the Notary Fee, the nonce, the gas limit, the fee quote,
+    /// the chain id.
+    async fn rotate(
+        &self,
+        target: &Target<'_>,
+        calldata: Vec<u8>,
+        block: u64,
+    ) -> Result<()> {
         let node = Asserter::new();
         node.push_success(&U256::from(1).abi_encode());
+        node.push_success(&"0x0");
         node.push_success(&"0x186a0");
         node.quote_1559(CAP / 2);
-        node.push_success(&"0x0");
         node.push_success(&"0x1");
-        let (wallet, _) = SignerSource::from_spec(&"ab".repeat(32))?
+        let (wallet, sender) = SignerSource::from_spec(&"ab".repeat(32))?
             .build_wallet(None)
             .await?;
         let provider = target.network.sender(wallet, RpcClient::mocked(node))?;
         JwtRoots::new(target.contract, &provider)
-            .submit_rotation(calldata)
+            .submit_rotation(calldata, sender, block)
             .await?;
         Ok(())
     }
@@ -87,8 +92,13 @@ impl Io for Spike {
         self.payer.notarize(issuer).await
     }
 
-    async fn submit(&self, target: &Target<'_>, calldata: Vec<u8>) -> Result<()> {
-        let sent = self.rotate(target, calldata).await;
+    async fn submit(
+        &self,
+        target: &Target<'_>,
+        calldata: Vec<u8>,
+        block: u64,
+    ) -> Result<()> {
+        let sent = self.rotate(target, calldata, block).await;
         if let Err(e) = &sent {
             self.refused.replace(Some(format!("{e:#}")));
         }
