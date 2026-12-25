@@ -322,7 +322,6 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         }
         let generations = self
             .currentKeys()
-            .block(block.into())
             .call()
             .await
             .context("currentKeys() failed")?;
@@ -376,6 +375,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
     ) -> Result<(TxHash, u64)> {
         let roots = *self.address();
         let provider = self.provider();
+        tracing::debug!(block);
         let fee = self
             .quoteRotation()
             .call()
@@ -383,7 +383,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .context("quoteRotation() failed")?;
         let nonce = provider
             .get_transaction_count(sender)
-            .number(block)
+            .pending()
             .await
             .context("reading the gas signer's nonce")?;
         tracing::info!(contract = %roots, fee_wei = %fee, nonce, "rotate() costs the Notary Fee");

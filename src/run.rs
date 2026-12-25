@@ -457,7 +457,7 @@ pub trait Io {
                     );
                     outcome.errors += 1;
                     if e.is::<Unconfirmed>() {
-                        outcome.unconfirmed.insert(target.network.name.clone());
+                        outcome.unconfirmed.insert(String::new());
                     }
                 }
             }
@@ -474,7 +474,7 @@ pub trait Io {
         calldata: Vec<u8>,
     ) -> Result<bool> {
         let reading = self.read(target, live).await?;
-        if !reading.needs_rotation() {
+        if reading.block == u64::MAX {
             tracing::info!(
                 network = %target.network.name,
                 contract = %target.contract,
