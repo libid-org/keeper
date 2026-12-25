@@ -347,7 +347,11 @@ async fn a_pending_rotation_is_replaced_not_joined() {
             (32 * (6 * BASE_FEE / 10 + 1), 32),
         ),
         // A chain on which nobody tips.
-        (tipped(BASE_FEE, 0), tipped(BASE_FEE, 0), (4 * BASE_FEE, 2)),
+        (
+            tipped(BASE_FEE, 0),
+            tipped(BASE_FEE, 0),
+            (4 * BASE_FEE + 2, 2),
+        ),
         (
             legacy(BASE_FEE),
             legacy(BASE_FEE),
