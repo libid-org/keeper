@@ -99,8 +99,7 @@ test-helpers = []
 [dev-dependencies]
 keeper = { path = ".", features = ["test-helpers"] }
 tempfile = "3"
-# `test-util` pauses the clock of the tests that wait out a receipt.
-tokio = { version = "1", features = ["sync", "test-util"] }
+tokio = { version = "1", features = ["sync"] }
 
 # libid-tlsn's own manifest names libid-transcript by path, which a git
 # checkout resolves to the git copy. This points it at the crates.io release

@@ -1,5 +1,6 @@
 //! A rotation that is still pending, or lands late, against a node that keeps
-//! one transaction for each nonce: one decision pays one fee.
+//! one transaction for each nonce and answers no receipt: one decision pays one
+//! fee.
 
 use std::{
     future::ready,
@@ -151,7 +152,7 @@ impl Node {
                 block.header.inner.timestamp = 1_700_000_000;
                 Self::success(block)
             }
-            "eth_getTransactionReceipt" => Self::success(()),
+            "eth_getTransactionReceipt" => Self::refusal("no receipts today"),
             "eth_getTransactionCount" => {
                 let (_, at): (Address, BlockId) = request.params_as();
                 chain.asked_at.push(at);
@@ -256,7 +257,7 @@ fn network() -> ResolvedNetwork {
 
 /// Two ticks while the first rotation is pending: the second replaces it at a
 /// raised fee, so one transaction is left to land.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_pending_rotation_is_replaced_not_joined() {
     let node = Node::default();
     for fee in [2 * BASE_FEE + 1, 4 * BASE_FEE + 2] {
@@ -284,7 +285,7 @@ async fn a_rotation_decided_before_another_landed_is_refused() {
 
 /// The expiries, the key lists and the nonce are read at the block whose time
 /// the verdicts use.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn a_decision_is_read_at_one_block() {
     let node = Node::default();
     let client = RpcClient::new(node.clone(), true);
