@@ -283,8 +283,8 @@ pub trait Io {
         // ── decide ──────────────────────────────────────────────────────────────
         let mut needy: Vec<&Target> = Vec::new();
         let mut overdue: Vec<&str> = Vec::new();
-        let readings = join_all(targets.iter().map(|target| self.read(target, &live)));
-        for (target, reading) in targets.iter().zip(readings.await) {
+        for target in targets {
+            let reading = self.read(target, &live).await;
             let (network, contract) = (&target.network.name, target.contract);
             match reading {
                 Ok(reading) => {

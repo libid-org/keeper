@@ -209,7 +209,7 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// while the node keeps an earlier transaction of the same nonce. Nodes ask a
 /// replacement for a tenth more than the fee of the one it replaces, which no
 /// call tells on every chain.
-const RAISES: [u128; 4] = [1, 2, 4, 8];
+const RAISES: [u128; 1] = [1];
 
 /// The words of a node that keeps the transaction it has: go-ethereum and
 /// Nethermind say `replacement transaction underpriced`, reth's pool
