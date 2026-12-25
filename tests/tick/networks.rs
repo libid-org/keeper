@@ -101,7 +101,7 @@ impl Io for Pair {
         let due = self.read.get() < 2 * self.due_readings;
         self.read.set(self.read.get() + 1);
         let verdict = if due {
-            KeyVerdict::NotTrusted
+            KeyVerdict::Untrusted
         } else {
             KeyVerdict::Fresh {
                 secs_left: u64::MAX,
