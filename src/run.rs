@@ -319,6 +319,17 @@ pub trait Io {
                         if reading.is_overdue() {
                             overdue.push(network);
                         }
+                    } else if reading.is_overdue() {
+                        tracing::warn!(
+                            network = %network,
+                            issuer = %issuer,
+                            contract = %contract,
+                            kids = ?reading.untrusted().collect::<Vec<_>>(),
+                            "published keys are not trusted on chain; their rotation is held"
+                        );
+                        if !dry_run {
+                            outcome.errors += 1;
+                        }
                     } else {
                         tracing::info!(
                             network = %network,
