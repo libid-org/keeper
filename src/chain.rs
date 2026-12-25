@@ -211,10 +211,10 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// call tells on every chain.
 const RAISES: [u128; 4] = [1, 2, 4, 8];
 
-/// The words of a node that keeps the transaction it has: go-ethereum and reth
-/// say `replacement transaction underpriced`, Nethermind `ReplacementNotAllowed`,
-/// Erigon `could not replace existing tx`, Monad `An existing transaction had
-/// higher priority`.
+/// The words of a node that keeps the transaction it has: go-ethereum and
+/// Nethermind say `replacement transaction underpriced`, reth's pool
+/// `insufficient gas price to replace existing transaction`, Monad `An existing
+/// transaction had higher priority`.
 const KEPT: [&str; 3] = ["underpriced", "replace", "existing transaction"];
 
 /// A rotation the node may hold or have mined, with no receipt to say which.
