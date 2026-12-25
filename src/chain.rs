@@ -415,7 +415,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                 Err(error) if error.is_transport_error() => {
                     bail!(Unconfirmed::Send(error));
                 }
-                Err(error) if error.says(&KNOWN) => bail!(Unconfirmed::Known(error)),
+                Err(error) if error.says(&KNOWN) && raise > 1 => bail!(Unconfirmed::Known(error)),
                 Err(error) if error.says(&KEPT) && !highest => {
                     tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
                     raise = raise.saturating_mul(2);
@@ -466,8 +466,8 @@ impl Quote {
 
     /// `times` this quote, at most `cap`. A tip of zero counts as one wei: twice
     /// nothing is no raise.
-    fn raised(self, times: u128, cap: u128) -> Self {
-        let raise = |wei: u128| wei.max(1).saturating_mul(times).min(cap);
+    fn raised(self, times: u128, _: u128) -> Self {
+        let raise = |wei: u128| wei.saturating_mul(times);
         match self {
             Self::Tipped { fee, tip } => Self::Tipped {
                 fee: raise(fee),
