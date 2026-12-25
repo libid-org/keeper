@@ -415,7 +415,9 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                 Err(error) if error.is_transport_error() => {
                     bail!(Unconfirmed::Send(error));
                 }
-                Err(error) if error.says(&KNOWN) && raise > 1 => bail!(Unconfirmed::Known(error)),
+                Err(error) if error.says(&KNOWN) && raise > 1 => {
+                    bail!(Unconfirmed::Known(error))
+                }
                 Err(error) if error.says(&KEPT) && !highest => {
                     tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
                     raise = raise.saturating_mul(2);
