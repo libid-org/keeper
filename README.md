@@ -57,8 +57,8 @@ cap to at least twice the highest base fee a rotation should still go through
 at; the fee actually paid stays near the base fee plus the priority fee.
 
 A rotation still pending from an earlier tick is replaced, never sent beside:
-the next one takes the same nonce, at two, four or eight times the quoted fees
-where the node asks for more than the first one's, and never above the cap. A
+the next one takes the same nonce, at twice the quoted fees where the node asks
+for more than the first one's, doubled again as often as it asks, up to the cap. A
 network with a rotation sent and not confirmed gets no other send in that tick.
 
 A tick sends at

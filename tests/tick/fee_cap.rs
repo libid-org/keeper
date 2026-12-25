@@ -73,7 +73,7 @@ impl Spike {
             .await?;
         let provider = target.network.sender(wallet, RpcClient::mocked(node))?;
         JwtRoots::new(target.contract, &provider)
-            .submit_rotation(calldata, sender, block)
+            .submit_rotation(calldata, sender, block, U256::from(CAP))
             .await?;
         Ok(())
     }

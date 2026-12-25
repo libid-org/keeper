@@ -156,7 +156,7 @@ impl Target<'_> {
             "submitting rotate()"
         );
         let (tx_hash, gas_used) = JwtRoots::new(self.contract, &provider)
-            .submit_rotation(calldata, sender, block)
+            .submit_rotation(calldata, sender, block, network.fee_cap()?.wei)
             .await?;
         tracing::info!(
             network = %network.name,

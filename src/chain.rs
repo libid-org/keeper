@@ -42,7 +42,11 @@ use alloy::{
     },
     rpc::types::TransactionRequest,
     sol_types::SolCall,
-    transports::TransportError,
+    transports::{
+        RpcError,
+        TransportError,
+        TransportResult,
+    },
 };
 use anyhow::{
     bail,
@@ -205,17 +209,15 @@ pub const MAX_BLOCK_AGE: Duration = Duration::from_secs(60 * 60);
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 
-/// What a send multiplies the node's fee quote by, one try after the other,
-/// while the node keeps an earlier transaction of the same nonce. Nodes ask a
-/// replacement for a tenth more than the fee of the one it replaces, which no
-/// call tells on every chain.
-const RAISES: [u128; 4] = [1, 2, 4, 8];
-
 /// The words of a node that keeps the transaction it has: go-ethereum and
 /// Nethermind say `replacement transaction underpriced`, reth's pool
 /// `insufficient gas price to replace existing transaction`, Monad `An existing
 /// transaction had higher priority`.
 const KEPT: [&str; 3] = ["underpriced", "replace", "existing transaction"];
+
+/// The words of a node that holds the very transaction it was sent: go-ethereum
+/// and reth say `already known`, Nethermind `AlreadyKnown`.
+const KNOWN: [&str; 2] = ["already known", "alreadyknown"];
 
 /// A rotation the node may hold or have mined, with no receipt to say which.
 /// Until one does, another send of the same signer takes its nonce.
@@ -224,6 +226,9 @@ pub enum Unconfirmed {
     /// The send got no answer.
     #[error("rotate() send got no answer")]
     Send(#[source] TransportError),
+    /// The node holds this very transaction from an earlier send.
+    #[error("the node holds this rotate() already, unmined")]
+    Known(#[source] TransportError),
     /// The node took the transaction, and no receipt came.
     #[error("rotate() was sent as {0}, and its receipt failed")]
     Receipt(TxHash, #[source] PendingTransactionError),
@@ -258,14 +263,15 @@ pub trait RootsContract {
     ///
     /// The nonce is the number of transactions of `sender` that `block`, the
     /// one the rotation was decided at, holds. A rotation still pending has
-    /// that nonce too, so this one replaces it, at a raised fee
-    /// ([`RAISES`]); one that landed after `block` makes the send invalid. Either way one
-    /// decision pays one fee.
+    /// that nonce too, so this one replaces it, at a raised fee ([`Quote`]) of at
+    /// most `cap` wei per gas; one that landed after `block` makes the send
+    /// invalid. Either way one decision pays one fee.
     async fn submit_rotation(
         &self,
         calldata: Vec<u8>,
         sender: Address,
         block: u64,
+        cap: U256,
     ) -> Result<(TxHash, u64)>;
 }
 
@@ -373,6 +379,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         calldata: Vec<u8>,
         sender: Address,
         block: u64,
+        cap: U256,
     ) -> Result<(TxHash, u64)> {
         let roots = *self.address();
         let provider = self.provider();
@@ -392,33 +399,28 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .with_value(fee)
             .with_input(Bytes::from(calldata))
             .with_nonce(nonce);
-        let mut raises = RAISES.into_iter();
-        let mut raise = raises.next().unwrap_or(1);
+        let cap = cap.saturating_to::<u128>();
+        let mut raise = 1u128;
         let sent = loop {
             let mut tx = tx.clone();
             if raise > 1 {
-                let quote = provider
-                    .estimate_eip1559_fees()
+                let quote = Quote::of(provider)
                     .await
                     .context("quoting the fee of a replacement")?;
-                tx = tx
-                    .with_max_fee_per_gas(quote.max_fee_per_gas.saturating_mul(raise))
-                    .with_max_priority_fee_per_gas(
-                        quote.max_priority_fee_per_gas.saturating_mul(raise),
-                    );
+                tx = quote.raised(raise, cap).fill(tx);
             }
+            let highest = tx.max_fee_per_gas.max(tx.gas_price) == Some(cap);
             match provider.send_transaction(tx).await {
                 Ok(sent) => break sent,
                 Err(error) if error.is_transport_error() => {
                     bail!(Unconfirmed::Send(error));
                 }
-                Err(error) => match raises.next() {
-                    Some(next) if error.keeps_an_earlier() => {
-                        tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
-                        raise = next;
-                    }
-                    _ => return Err(error).context("rotate() send failed"),
-                },
+                Err(error) if error.says(&KNOWN) => bail!(Unconfirmed::Known(error)),
+                Err(error) if error.says(&KEPT) && !highest => {
+                    tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
+                    raise = raise.saturating_mul(2);
+                }
+                Err(error) => return Err(error).context("rotate() send failed"),
             }
         };
         let tx_hash = *sent.tx_hash();
@@ -437,17 +439,66 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
     }
 }
 
+/// What a node asks per gas now. Nodes ask a replacement for a tenth more than
+/// the fee and the tip of the transaction it replaces, which no call tells on
+/// every chain: a send doubles the quote until the node takes it.
+enum Quote {
+    /// A chain with a base fee.
+    Tipped { fee: u128, tip: u128 },
+    /// A chain without one.
+    Legacy(u128),
+}
+
+impl Quote {
+    /// `provider`'s quote now.
+    async fn of(provider: &impl Provider) -> TransportResult<Self> {
+        match provider.estimate_eip1559_fees().await {
+            Ok(quote) => Ok(Self::Tipped {
+                fee: quote.max_fee_per_gas,
+                tip: quote.max_priority_fee_per_gas,
+            }),
+            Err(RpcError::UnsupportedFeature(_)) => {
+                Ok(Self::Legacy(provider.get_gas_price().await?))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `times` this quote, at most `cap`. A tip of zero counts as one wei: twice
+    /// nothing is no raise.
+    fn raised(self, times: u128, cap: u128) -> Self {
+        let raise = |wei: u128| wei.max(1).saturating_mul(times).min(cap);
+        match self {
+            Self::Tipped { fee, tip } => Self::Tipped {
+                fee: raise(fee),
+                tip: raise(tip),
+            },
+            Self::Legacy(price) => Self::Legacy(raise(price)),
+        }
+    }
+
+    /// `tx` paying it.
+    fn fill(self, tx: TransactionRequest) -> TransactionRequest {
+        match self {
+            Self::Tipped { fee, tip } => tx
+                .with_max_fee_per_gas(fee)
+                .with_max_priority_fee_per_gas(tip),
+            Self::Legacy(price) => tx.with_gas_price(price),
+        }
+    }
+}
+
 /// What a node's refusal of a send says of the transaction it has.
 trait Refusal {
-    /// True when the node keeps an earlier transaction of the same nonce.
-    fn keeps_an_earlier(&self) -> bool;
+    /// True when the node refused with one of `words`.
+    fn says(&self, words: &[&str]) -> bool;
 }
 
 impl Refusal for TransportError {
-    fn keeps_an_earlier(&self) -> bool {
+    fn says(&self, words: &[&str]) -> bool {
         self.as_error_resp().is_some_and(|refusal| {
-            let words = refusal.message.to_lowercase();
-            KEPT.iter().any(|kept| words.contains(kept))
+            let said = refusal.message.to_lowercase();
+            words.iter().any(|word| said.contains(word))
         })
     }
 }

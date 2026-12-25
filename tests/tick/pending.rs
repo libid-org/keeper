@@ -89,13 +89,24 @@ use crate::rotation_bound::body;
 
 /// The block a rotation is decided at, with none of the signer's transactions.
 const DECIDED: u64 = 10;
-/// The node's quote: a base fee and no tip, which fills as twice the base fee
-/// and a wei.
+/// The node's base fee at first. It fills as twice the base fee and the tip.
 const BASE_FEE: u128 = 1_000_000_000;
+/// The most wei per gas a send may pay.
+const CAP: u128 = 20 * BASE_FEE;
+
+/// What a node asks per gas.
+#[derive(Clone, Copy)]
+enum Asks {
+    /// This base fee and this tip.
+    Tipped { base: u128, tip: u128 },
+    /// This gas price: its blocks carry no base fee.
+    Legacy(u128),
+}
 
 /// What a node holds of one signer.
-#[derive(Default)]
 struct Chain {
+    /// What it asks for a transaction now.
+    asks: Asks,
     /// Transactions mined after [`DECIDED`].
     mined: u64,
     /// The pending transaction.
@@ -105,8 +116,30 @@ struct Chain {
 }
 
 /// A JSON-RPC node with one signer's transactions, which never mines by itself.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 struct Node(Arc<Mutex<Chain>>);
+
+impl Default for Node {
+    fn default() -> Self {
+        Self::asking(Asks::Tipped {
+            base: BASE_FEE,
+            tip: 1,
+        })
+    }
+}
+
+impl TxFees for TxEnvelope {
+    fn tip(&self) -> u128 {
+        self.max_priority_fee_per_gas()
+            .unwrap_or_else(|| self.max_fee_per_gas())
+    }
+}
+
+/// What a transaction pays above the base fee.
+trait TxFees {
+    /// Its tip; the whole gas price of one without.
+    fn tip(&self) -> u128;
+}
 
 /// What the node answers a request.
 type Answer = ResponsePayload;
@@ -123,6 +156,29 @@ impl Params for SerializedRequest {
 }
 
 impl Node {
+    /// A node that asks `asks`.
+    fn asking(asks: Asks) -> Self {
+        Self(Arc::new(Mutex::new(Chain {
+            asks,
+            mined: 0,
+            pending: None,
+            asked_at: Vec::new(),
+        })))
+    }
+
+    /// Asks `asks` from now on.
+    fn turns_to(&self, asks: Asks) {
+        self.0.lock().unwrap().asks = asks;
+    }
+
+    /// The fee and the tip of the pending transaction.
+    fn pending(&self) -> (u128, u128) {
+        let chain = self.0.lock().unwrap();
+        let held = chain.pending.as_ref().unwrap();
+        assert_eq!(held.nonce(), 0);
+        (held.max_fee_per_gas(), held.tip())
+    }
+
     fn success(answer: impl Serialize) -> Answer {
         Answer::Success(serde_json::value::to_raw_value(&answer).unwrap())
     }
@@ -141,11 +197,22 @@ impl Node {
             "eth_chainId" => Self::success("0x1"),
             "eth_blockNumber" => Self::success("0xa"),
             "eth_estimateGas" => Self::success("0x186a0"),
-            "eth_feeHistory" => Self::success(FeeHistory {
-                base_fee_per_gas: vec![BASE_FEE, BASE_FEE],
-                gas_used_ratio: vec![0.5],
-                ..FeeHistory::default()
-            }),
+            "eth_feeHistory" => {
+                let (base, tip) = match chain.asks {
+                    Asks::Tipped { base, tip } => (base, tip),
+                    Asks::Legacy(_) => (0, 0),
+                };
+                Self::success(FeeHistory {
+                    base_fee_per_gas: vec![base, base],
+                    gas_used_ratio: vec![0.5],
+                    reward: Some(vec![vec![tip]]),
+                    ..FeeHistory::default()
+                })
+            }
+            "eth_gasPrice" => match chain.asks {
+                Asks::Legacy(price) => Self::success(U256::from(price)),
+                Asks::Tipped { .. } => panic!("the quote has a base fee"),
+            },
             "eth_getBlockByNumber" => {
                 let mut block: Block = Block::default();
                 block.header.inner.number = DECIDED;
@@ -197,15 +264,18 @@ impl Node {
                 if sent.nonce() < chain.mined {
                     return Self::refusal("nonce too low");
                 }
-                // The tenth go-ethereum asks a replacement for.
-                let bar = match &chain.pending {
-                    Some(held) if held.nonce() == sent.nonce() => {
-                        held.max_fee_per_gas() * 11 / 10
+                if let Some(held) = &chain.pending {
+                    if held.tx_hash() == sent.tx_hash() {
+                        return Self::refusal("already known");
                     }
-                    _ => 0,
-                };
-                if sent.max_fee_per_gas() < bar {
-                    return Self::refusal("replacement transaction underpriced");
+                    // go-ethereum asks a replacement for a tenth more of both,
+                    // and at least a wei.
+                    let raised = |now: u128, was: u128| now > was && now >= was * 11 / 10;
+                    if !raised(sent.max_fee_per_gas(), held.max_fee_per_gas())
+                        || !raised(sent.tip(), held.tip())
+                    {
+                        return Self::refusal("replacement transaction underpriced");
+                    }
                 }
                 let hash = *sent.tx_hash();
                 chain.pending = Some(sent);
@@ -217,13 +287,13 @@ impl Node {
 
     /// `network`'s sender through this node, submitting one rotation decided at
     /// [`DECIDED`].
-    async fn rotate(&self) -> Result<()> {
+    async fn rotate(&self, calldata: &[u8]) -> Result<()> {
         let network = network();
         let (wallet, sender) = network.payer().await?;
         let client = RpcClient::new(self.clone(), true);
         let provider = network.sender(wallet, client)?;
         JwtRoots::new(Address::ZERO, &provider)
-            .submit_rotation(Vec::new(), sender, DECIDED)
+            .submit_rotation(calldata.to_vec(), sender, DECIDED, U256::from(CAP))
             .await?;
         Ok(())
     }
@@ -250,25 +320,75 @@ impl Service<RequestPacket> for Node {
 
 fn network() -> ResolvedNetwork {
     ResolvedNetwork {
-        max_fee_per_gas: Some(U256::from(20 * BASE_FEE)),
+        max_fee_per_gas: Some(U256::from(CAP)),
         ..crate::network(Some(&"ab".repeat(32)))
     }
 }
 
-/// Two ticks while the first rotation is pending: the second replaces it at a
-/// raised fee, so one transaction is left to land.
+/// Two ticks while the first rotation is pending: the second replaces it, so one
+/// transaction is left to land. It pays twice the quote, or as often doubled as
+/// the pending one asks for, and the cap where that is less.
 #[tokio::test]
 async fn a_pending_rotation_is_replaced_not_joined() {
-    let node = Node::default();
-    for fee in [2 * BASE_FEE + 1, 4 * BASE_FEE + 2] {
-        let error = node.rotate().await.unwrap_err();
-        assert!(error.is::<Unconfirmed>(), "{error:#}");
-        let chain = node.0.lock().unwrap();
-        let pending = chain.pending.as_ref().unwrap();
-        assert_eq!(pending.nonce(), 0);
-        assert_eq!(pending.max_fee_per_gas(), fee);
-        drop(chain);
+    let tipped = |base, tip| Asks::Tipped { base, tip };
+    let legacy = Asks::Legacy;
+    let cases = [
+        (
+            tipped(BASE_FEE, 1),
+            tipped(BASE_FEE, 1),
+            (4 * BASE_FEE + 2, 2),
+        ),
+        // Twice the quote is above the cap, and a tenth more is not.
+        (tipped(6 * BASE_FEE, 1), tipped(6 * BASE_FEE, 1), (CAP, 2)),
+        // Sent while the fee was thirty times today's.
+        (
+            tipped(9 * BASE_FEE, 1),
+            tipped(3 * BASE_FEE / 10, 1),
+            (32 * (6 * BASE_FEE / 10 + 1), 32),
+        ),
+        // A chain on which nobody tips.
+        (tipped(BASE_FEE, 0), tipped(BASE_FEE, 0), (4 * BASE_FEE, 2)),
+        (
+            legacy(BASE_FEE),
+            legacy(BASE_FEE),
+            (2 * BASE_FEE, 2 * BASE_FEE),
+        ),
+    ];
+    for (first, then, paid) in cases {
+        let node = Node::asking(first);
+        for (asks, calldata) in [(first, b"one"), (then, b"two")] {
+            node.turns_to(asks);
+            let error = node.rotate(calldata).await.unwrap_err();
+            assert!(error.is::<Unconfirmed>(), "{error:#}");
+        }
+        assert_eq!(node.pending(), paid);
     }
+}
+
+/// The pending rotation pays the cap already: the send ends, and it stays.
+#[tokio::test]
+async fn a_pending_rotation_at_the_cap_is_left() {
+    let node = Node::asking(Asks::Legacy(CAP));
+    node.rotate(b"one").await.unwrap_err();
+    node.turns_to(Asks::Legacy(BASE_FEE));
+    let error = node.rotate(b"two").await.unwrap_err();
+    assert!(format!("{error:#}").contains("underpriced"), "{error:#}");
+    assert_eq!(node.pending(), (CAP, CAP));
+}
+
+/// The same rotation sent again, as after a restart: the node holds it, so it is
+/// not raised, and the tick knows it unconfirmed, which holds the other issuer's.
+#[tokio::test]
+async fn a_rotation_the_node_holds_already_is_unconfirmed() {
+    let node = Node::default();
+    node.rotate(b"one").await.unwrap_err();
+    let held = node.pending();
+    let error = node.rotate(b"one").await.unwrap_err();
+    assert!(
+        matches!(error.downcast_ref(), Some(Unconfirmed::Known(_))),
+        "{error:#}"
+    );
+    assert_eq!(node.pending(), held);
 }
 
 /// A rotation of an earlier tick lands after the block this one was decided at:
@@ -277,7 +397,7 @@ async fn a_pending_rotation_is_replaced_not_joined() {
 async fn a_rotation_decided_before_another_landed_is_refused() {
     let node = Node::default();
     node.0.lock().unwrap().mined = 1;
-    let error = node.rotate().await.unwrap_err();
+    let error = node.rotate(b"one").await.unwrap_err();
     assert!(format!("{error:#}").contains("nonce too low"), "{error:#}");
     assert!(!error.is::<Unconfirmed>(), "{error:#}");
     assert!(node.0.lock().unwrap().pending.is_none());
@@ -302,7 +422,7 @@ async fn a_decision_is_read_at_one_block() {
         .await
         .unwrap();
     assert_eq!(reading.block, DECIDED);
-    node.rotate().await.unwrap_err();
+    node.rotate(b"one").await.unwrap_err();
     let asked = node.0.lock().unwrap().asked_at.clone();
     assert_eq!(asked, [BlockId::number(DECIDED); 4]);
 }

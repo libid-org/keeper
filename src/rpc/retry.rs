@@ -1,7 +1,8 @@
 //! Another try of a call the endpoint failed for a moment. A hosted node
 //! answers `503` or drops a connection now and then; without a retry one such
-//! blip fails the whole tick. A call is sent again only after an error that
-//! says nothing about the request itself, and the error of the last try is
+//! blip fails the whole tick, and one of several nodes behind an endpoint may
+//! lack the block another named a moment before. A call is sent again only after
+//! an error that says nothing about the request itself, and the error of the last try is
 //! returned as it came, so the logs keep its status and body. alloy's
 //! `RetryBackoffLayer` replaces that error with a "Max retries exceeded" text.
 //! A transaction is sent once: resent after its first send landed, it comes
@@ -78,6 +79,9 @@ impl Retry {
     pub const NONE: Self = Self { backoff: &[] };
 }
 
+/// The words of a node asked at a block it does not have yet.
+const NO_BLOCK: [&str; 3] = ["header not found", "block not found", "unknown block"];
+
 /// The methods that send a transaction, which no error sends again.
 const SENT_ONCE: [&str; 2] = ["eth_sendRawTransaction", "eth_sendTransaction"];
 
@@ -119,11 +123,8 @@ where
         Box::pin(async move {
             let mut waited_out = false;
             loop {
-                let error = match inner.call(request.clone()).await {
-                    Ok(answer) => return Ok(answer),
-                    Err(error) => error,
-                };
-                let again = match Transient::of(&error) {
+                let outcome = inner.call(request.clone()).await;
+                let again = match Transient::of(&outcome) {
                     Some(Transient::Quick) => true,
                     Some(Transient::Unanswered) => {
                         !std::mem::replace(&mut waited_out, true)
@@ -132,10 +133,17 @@ where
                 };
                 match waits.next() {
                     Some(wait) if again => {
-                        tracing::warn!(%error, ?wait, "RPC call failed; trying again");
+                        let error = match &outcome {
+                            Ok(answer) => answer
+                                .first_error_message()
+                                .unwrap_or_default()
+                                .to_owned(),
+                            Err(error) => error.to_string(),
+                        };
+                        tracing::warn!(error, ?wait, "RPC call failed; trying again");
                         tokio::time::sleep(*wait).await;
                     }
-                    _ => return Err(error),
+                    _ => return outcome,
                 }
             }
         })
@@ -143,12 +151,19 @@ where
 }
 
 impl Transient {
-    /// The kind of `error`, if the same call may pass when sent again: any
-    /// 5xx, what alloy counts as a rate limit, a request that never reached
-    /// the endpoint or lost its connection, and no answer within the deadline.
-    fn of(error: &TransportError) -> Option<Self> {
-        let RpcError::Transport(kind) = error else {
-            return None;
+    /// The kind of error in `outcome`, if the same call may pass when sent
+    /// again: any 5xx, what alloy counts as a rate limit, a request that never
+    /// reached the endpoint or lost its connection, no answer within the
+    /// deadline, and a block the node lacks ([`NO_BLOCK`]).
+    fn of(outcome: &Result<ResponsePacket, TransportError>) -> Option<Self> {
+        let kind = match outcome {
+            Ok(answer) => {
+                let said = answer.first_error_message()?.to_lowercase();
+                let lacks = NO_BLOCK.iter().any(|words| said.contains(words));
+                return lacks.then_some(Self::Quick);
+            }
+            Err(RpcError::Transport(kind)) => kind,
+            Err(_) => return None,
         };
         match kind {
             TransportErrorKind::HttpError(http)
