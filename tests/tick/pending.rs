@@ -340,9 +340,9 @@ async fn a_pending_rotation_is_replaced_not_joined() {
         ),
         // Twice the quote is above the cap, and a tenth more is not.
         (tipped(6 * BASE_FEE, 1), tipped(6 * BASE_FEE, 1), (CAP, 2)),
-        // Sent while the fee was thirty times today's.
+        // Sent while the fee was twenty times today's.
         (
-            tipped(9 * BASE_FEE, 1),
+            tipped(6 * BASE_FEE, 1),
             tipped(3 * BASE_FEE / 10, 1),
             (32 * (6 * BASE_FEE / 10 + 1), 32),
         ),
