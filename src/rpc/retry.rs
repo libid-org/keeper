@@ -160,7 +160,7 @@ impl Transient {
             Ok(answer) => {
                 let said = answer.first_error_message()?.to_lowercase();
                 let lacks = NO_BLOCK.iter().any(|words| said.contains(words));
-                return lacks.then_some(Self::Quick);
+                return (lacks && said.is_empty()).then_some(Self::Quick);
             }
             Err(RpcError::Transport(kind)) => kind,
             Err(_) => return None,
