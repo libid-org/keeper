@@ -51,6 +51,7 @@ use keeper::{
     config::{
         ResolvedNetwork,
         DROP_HOLD,
+        ROTATION_CAP,
     },
     decision::{
         Jwk,
@@ -250,12 +251,19 @@ impl Backends {
 
     /// One tick at the current clock, the poll answering `poll` and the
     /// notary `session`; then the clock moves an hour. Whether the tick
-    /// succeeded: one whose two sets agree always does.
+    /// succeeded: one whose two sets agree does, unless a published key is
+    /// not trusted when it starts.
     async fn tick(&self, poll: &[u8], session: &[u8]) -> bool {
         self.poll.replace(body(poll));
         self.session.replace(body(session));
+        let trusted = moduli(poll)
+            .iter()
+            .all(|key| self.roots.borrow().trusted_until(key) > self.now.get());
         let outcome = Io::tick(self, &[self.issuer.network()], false).await;
-        assert!(outcome.is_success() || poll != session, "{outcome:?}");
+        assert!(
+            outcome.is_success() || poll != session || !trusted,
+            "{outcome:?}"
+        );
         self.now.set(self.now.get() + HOUR);
         outcome.is_success()
     }
@@ -343,9 +351,9 @@ impl Network for Issuer {
 /// The chain dropped K2 an hour ago and the poll's backend lists it again,
 /// while every notarized reading comes from a backend without it: K2 is
 /// expiring each tick and no reading can restore it, so the keeper pays
-/// nothing. Without the set check every tick buys a refresh of {K1}. The five
-/// ticks inside the restore hold need no rotation; from its end on K2 is
-/// published and untrusted, and each tick fails.
+/// nothing. Without the set check every tick buys a refresh of {K1}. The first
+/// tick is inside K2's grace; from its end on K2 is published and untrusted, and
+/// each tick fails, inside the restore hold too.
 #[tokio::test]
 async fn a_notary_on_the_lagging_backend_pays_nothing() {
     let dropped_at = START + 6 * HOUR;
@@ -362,7 +370,7 @@ async fn a_notary_on_the_lagging_backend_pays_nothing() {
         succeeded.push(backends.tick(&[1, 2], &[1]).await);
     }
     assert_eq!(backends.submissions.get(), 0);
-    assert_eq!(succeeded, [vec![true; 5], vec![false; 19]].concat());
+    assert_eq!(succeeded, [vec![true; 1], vec![false; 23]].concat());
 }
 
 /// The issuer has just published K2, and the notary still reaches a backend
@@ -381,6 +389,28 @@ async fn a_new_key_the_notary_does_not_see_yet_fails_that_tick() {
     assert!(!backends.tick(&[1, 2], &[1]).await);
     assert_eq!(backends.submissions.get(), 0);
     assert!(backends.tick(&[1, 2], &[1, 2]).await);
+    assert_eq!(backends.submissions.get(), 1);
+}
+
+/// The issuer publishes K3 an hour after the second of two swaps: the cap lets
+/// no rotation in, and each tick until its end fails, for K3's sign-ins do. The
+/// first tick after the cap rotates K3 in.
+#[tokio::test]
+async fn a_new_key_inside_the_cap_fails_each_tick_and_pays_nothing() {
+    let backends = Backends::new(
+        Roots {
+            current: (START + HOUR, moduli(&[1, 2])),
+            previous: (START, moduli(&[1])),
+            previous_until: START + HOUR + PREVIOUS_GRACE,
+        },
+        START + 2 * HOUR,
+    );
+    let all: &[u8] = &[1, 2, 3];
+    while backends.now.get() < START + ROTATION_CAP.as_secs() {
+        assert!(!backends.tick(all, all).await);
+        assert_eq!(backends.submissions.get(), 0);
+    }
+    assert!(backends.tick(all, all).await);
     assert_eq!(backends.submissions.get(), 1);
 }
 
