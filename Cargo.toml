@@ -123,4 +123,5 @@ wildcard_imports = "deny"
 [lints.rust]
 redundant_imports = "deny"
 unsafe_code = "forbid"
+unreachable_pub = "deny"
 unused_qualifications = "deny"
