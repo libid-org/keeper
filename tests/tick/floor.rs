@@ -106,6 +106,7 @@ impl Io for Payer {
             }
         };
         Ok(RootsReading {
+            block: 0,
             keys: vec![("k1".into(), verdict)],
             threshold: 1,
             dropped: Vec::new(),
@@ -126,7 +127,12 @@ impl Io for Payer {
         })
     }
 
-    async fn submit(&self, _target: &Target<'_>, _calldata: Vec<u8>) -> Result<()> {
+    async fn submit(
+        &self,
+        _target: &Target<'_>,
+        _calldata: Vec<u8>,
+        _block: u64,
+    ) -> Result<()> {
         self.submissions.set(self.submissions.get() + 1);
         Ok(())
     }

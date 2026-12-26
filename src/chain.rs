@@ -30,14 +30,23 @@ use alloy::{
     network::TransactionBuilder,
     primitives::{
         keccak256,
+        Address,
         Bytes,
         TxHash,
         B256,
         U256,
     },
-    providers::Provider,
+    providers::{
+        PendingTransactionError,
+        Provider,
+    },
     rpc::types::TransactionRequest,
     sol_types::SolCall,
+    transports::{
+        RpcError,
+        TransportError,
+        TransportResult,
+    },
 };
 use anyhow::{
     bail,
@@ -68,6 +77,9 @@ use crate::{
 /// The verdicts for one roots contract, one entry per live issuer key.
 #[derive(Debug, Clone)]
 pub struct RootsReading {
+    /// The number of the block the verdicts, the key lists and the clock were
+    /// read at.
+    pub block: u64,
     /// `(kid, verdict)` for every key the issuer currently publishes.
     pub keys: Vec<(String, KeyVerdict)>,
     /// The renewal threshold, in seconds, the verdicts were made with.
@@ -144,19 +156,20 @@ impl RootsReading {
     reason = "nothing awaits its futures across threads"
 )]
 pub trait ChainClock {
-    /// The latest block timestamp — the clock the contract compares expiries
-    /// against, so decisions use it instead of the keeper host's wall clock.
-    async fn chain_now(&self) -> Result<u64>;
+    /// The latest block's number and timestamp — the clock the contract compares
+    /// expiries against, so decisions use it instead of the keeper host's wall
+    /// clock.
+    async fn chain_now(&self) -> Result<(u64, u64)>;
 }
 
 impl<P: Provider> ChainClock for P {
-    async fn chain_now(&self) -> Result<u64> {
+    async fn chain_now(&self) -> Result<(u64, u64)> {
         let block = self
             .get_block_by_number(BlockNumberOrTag::Latest)
             .await
             .context("fetching latest block")?
             .context("chain has no latest block")?;
-        Ok(block.header.timestamp)
+        Ok((block.header.number, block.header.timestamp))
     }
 }
 
@@ -199,6 +212,31 @@ pub const MAX_BLOCK_AGE: Duration = Duration::from_secs(60 * 60);
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 
+/// The words of a node that keeps the transaction it has: go-ethereum and
+/// Nethermind say `replacement transaction underpriced`, reth's pool
+/// `insufficient gas price to replace existing transaction`, Monad `An existing
+/// transaction had higher priority`.
+const KEPT: [&str; 3] = ["underpriced", "replace", "existing transaction"];
+
+/// The words of a node that holds the very transaction it was sent: go-ethereum
+/// and reth say `already known`, Nethermind `AlreadyKnown`.
+const KNOWN: [&str; 2] = ["already known", "alreadyknown"];
+
+/// A rotation the node may hold or have mined, with no receipt to say which.
+/// Until one does, another send of the same signer takes its nonce.
+#[derive(Debug, thiserror::Error)]
+pub enum Unconfirmed {
+    /// The send got no answer.
+    #[error("rotate() send got no answer")]
+    Send(#[source] TransportError),
+    /// The node holds this very transaction from an earlier send.
+    #[error("the node holds this rotate() already, unmined")]
+    Known(#[source] TransportError),
+    /// The node took the transaction, and no receipt came.
+    #[error("rotate() was sent as {0}, and its receipt failed")]
+    Receipt(TxHash, #[source] PendingTransactionError),
+}
+
 /// A roots contract: its trust state, read, and its rotation, sent.
 ///
 /// Its futures carry no `Send` bound: nothing awaits them across threads.
@@ -228,7 +266,19 @@ pub trait RootsContract {
     /// exactly `quoteRotation()` (the Notary Service's current `fee()`), so a fee
     /// change between the decision and the submission would otherwise revert
     /// with `WrongValue` after the MPC-TLS session was already paid for.
-    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)>;
+    ///
+    /// The nonce is the number of transactions of `sender` that `block`, the
+    /// one the rotation was decided at, holds. A rotation still pending has
+    /// that nonce too, so this one replaces it, at a raised fee ([`Quote`]) of at
+    /// most `cap` wei per gas; one that landed after `block` makes the send
+    /// invalid. Either way one decision pays one fee.
+    async fn submit_rotation(
+        &self,
+        calldata: Vec<u8>,
+        sender: Address,
+        block: u64,
+        cap: U256,
+    ) -> Result<(TxHash, u64)>;
 }
 
 impl<P: Provider> RootsContract for JwtRootsInstance<P> {
@@ -258,7 +308,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                 live.entries
             );
         }
-        let now = self.provider().chain_now().await?;
+        let (block, now) = self.provider().chain_now().await?;
         let host_now = host_now
             .duration_since(UNIX_EPOCH)
             .context("the host's clock is before 1970")?;
@@ -274,6 +324,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         for key in &live.keys {
             let expiry = self
                 .trustedHashExpiresAt(key.modulus_hash)
+                .block(block.into())
                 .call()
                 .await
                 .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
@@ -283,6 +334,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         }
         let generations = self
             .currentKeys()
+            .block(block.into())
             .call()
             .await
             .context("currentKeys() failed")?;
@@ -317,6 +369,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .filter(|modulus| !live.keys.iter().any(|key| key.modulus_hash == *modulus))
             .collect();
         Ok(RootsReading {
+            block,
             keys,
             threshold,
             dropped,
@@ -327,27 +380,61 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         })
     }
 
-    async fn submit_rotation(&self, calldata: Vec<u8>) -> Result<(TxHash, u64)> {
+    async fn submit_rotation(
+        &self,
+        calldata: Vec<u8>,
+        sender: Address,
+        block: u64,
+        cap: U256,
+    ) -> Result<(TxHash, u64)> {
         let roots = *self.address();
+        let provider = self.provider();
         let fee = self
             .quoteRotation()
             .call()
             .await
             .context("quoteRotation() failed")?;
-        tracing::info!(contract = %roots, fee_wei = %fee, "rotate() costs the Notary Fee");
+        let nonce = provider
+            .get_transaction_count(sender)
+            .number(block)
+            .await
+            .context("reading the gas signer's nonce")?;
+        tracing::info!(contract = %roots, fee_wei = %fee, nonce, "rotate() costs the Notary Fee");
         let tx = TransactionRequest::default()
             .with_to(roots)
             .with_value(fee)
-            .with_input(Bytes::from(calldata));
-        let receipt = self
-            .provider()
-            .send_transaction(tx)
-            .await
-            .context("rotate() send failed")?
+            .with_input(Bytes::from(calldata))
+            .with_nonce(nonce);
+        let cap = cap.saturating_to::<u128>();
+        let mut raise = 1u128;
+        let sent = loop {
+            let mut tx = tx.clone();
+            if raise > 1 {
+                let quote = Quote::of(provider)
+                    .await
+                    .context("quoting the fee of a replacement")?;
+                tx = quote.raised(raise, cap).fill(tx);
+            }
+            let highest = tx.max_fee_per_gas.max(tx.gas_price) == Some(cap);
+            match provider.send_transaction(tx).await {
+                Ok(sent) => break sent,
+                Err(error) if error.is_transport_error() => {
+                    bail!(Unconfirmed::Send(error));
+                }
+                Err(error) if error.says(&KNOWN) => bail!(Unconfirmed::Known(error)),
+                Err(error) if error.says(&KEPT) && !highest => {
+                    tracing::warn!(contract = %roots, nonce, %error, "an earlier transaction is pending; replacing it at a raised fee");
+                    raise = raise.saturating_mul(2);
+                }
+                Err(error) => return Err(error).context("rotate() send failed"),
+            }
+        };
+        let tx_hash = *sent.tx_hash();
+        let receipt = sent
             .with_timeout(Some(RECEIPT_TIMEOUT))
             .get_receipt()
             .await
-            .context("rotate() receipt failed")?;
+            .map_err(|error| Unconfirmed::Receipt(tx_hash, error))?;
         if !receipt.status() {
             bail!(
                 "rotate() reverted on chain (tx {})",
@@ -355,6 +442,70 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             );
         }
         Ok((receipt.transaction_hash, receipt.gas_used))
+    }
+}
+
+/// What a node asks per gas now. Nodes ask a replacement for a tenth more than
+/// the fee and the tip of the transaction it replaces, which no call tells on
+/// every chain: a send doubles the quote until the node takes it.
+enum Quote {
+    /// A chain with a base fee.
+    Tipped { fee: u128, tip: u128 },
+    /// A chain without one.
+    Legacy(u128),
+}
+
+impl Quote {
+    /// `provider`'s quote now.
+    async fn of(provider: &impl Provider) -> TransportResult<Self> {
+        match provider.estimate_eip1559_fees().await {
+            Ok(quote) => Ok(Self::Tipped {
+                fee: quote.max_fee_per_gas,
+                tip: quote.max_priority_fee_per_gas,
+            }),
+            Err(RpcError::UnsupportedFeature(_)) => {
+                Ok(Self::Legacy(provider.get_gas_price().await?))
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// `times` this quote, at most `cap`. A quote of 0 counts as a wei, so it
+    /// rises too.
+    fn raised(self, times: u128, cap: u128) -> Self {
+        let raise = |wei: u128| wei.max(1).saturating_mul(times).min(cap);
+        match self {
+            Self::Tipped { fee, tip } => Self::Tipped {
+                fee: raise(fee),
+                tip: raise(tip),
+            },
+            Self::Legacy(price) => Self::Legacy(raise(price)),
+        }
+    }
+
+    /// `tx` paying it.
+    fn fill(self, tx: TransactionRequest) -> TransactionRequest {
+        match self {
+            Self::Tipped { fee, tip } => tx
+                .with_max_fee_per_gas(fee)
+                .with_max_priority_fee_per_gas(tip),
+            Self::Legacy(price) => tx.with_gas_price(price),
+        }
+    }
+}
+
+/// What a node's refusal of a send says of the transaction it has.
+trait Refusal {
+    /// True when the node refused with one of `words`.
+    fn says(&self, words: &[&str]) -> bool;
+}
+
+impl Refusal for TransportError {
+    fn says(&self, words: &[&str]) -> bool {
+        self.as_error_resp().is_some_and(|refusal| {
+            let said = refusal.message.to_lowercase();
+            words.iter().any(|word| said.contains(word))
+        })
     }
 }
 
