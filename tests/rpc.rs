@@ -19,6 +19,7 @@ use alloy::{
         RootProvider,
     },
     rpc::json_rpc::{
+        ErrorPayload,
         Id,
         Response,
         ResponsePayload,
@@ -74,6 +75,8 @@ enum Answer {
     Http(String),
     /// Answers `eth_blockNumber` with this block.
     Block(u64),
+    /// Refuses the call with these words, as JSON-RPC.
+    Refusal(&'static str),
     /// Keeps the connection open without an answer.
     Silence,
 }
@@ -81,22 +84,25 @@ enum Answer {
 impl Answer {
     /// The bytes that answer the request with JSON-RPC id `id`, if any.
     fn to_http(&self, id: u64) -> Option<String> {
-        match self {
-            Self::Http(answer) => Some(answer.clone()),
+        let payload = match self {
+            Self::Http(answer) => return Some(answer.clone()),
             Self::Block(number) => {
-                let body = serde_json::to_string(&Response {
-                    id: Id::Number(id),
-                    payload: ResponsePayload::<U64, ()>::Success(U64::from(*number)),
-                })
-                .unwrap();
-                Some(format!(
-                    "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
-                     content-length: {}\r\nconnection: close\r\n\r\n{body}",
-                    body.len()
-                ))
+                ResponsePayload::<U64, ()>::Success(U64::from(*number))
             }
-            Self::Silence => None,
-        }
+            Self::Refusal(words) => ResponsePayload::Failure(ErrorPayload {
+                code: -32000,
+                message: (*words).into(),
+                data: None,
+            }),
+            Self::Silence => return None,
+        };
+        let id = Id::Number(id);
+        let body = serde_json::to_string(&Response { id, payload }).unwrap();
+        Some(format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        ))
     }
 }
 
@@ -303,6 +309,20 @@ async fn a_read_refused_for_what_it_asks_is_sent_once() {
         panic!("expected an HTTP error, got {error:?}");
     };
     assert_eq!(*status, 307);
+    assert_eq!(requests, 1);
+}
+
+/// A node behind the endpoint lacks the block another one named latest.
+#[tokio::test]
+async fn a_read_at_a_block_the_node_lacks_yet_is_sent_again() {
+    for words in ["header not found", "Block not found: 0xa", "Unknown block"] {
+        let answers = vec![Answer::Refusal(words), Answer::Block(7)];
+        let (block, requests) = Endpoint::call(answers, PATIENCE, Retry::STANDARD).await;
+        assert_eq!((block.unwrap(), requests), (7, 2), "{words}");
+    }
+    let answers = vec![Answer::Refusal("execution reverted"), Answer::Block(7)];
+    let (block, requests) = Endpoint::call(answers, PATIENCE, Retry::STANDARD).await;
+    assert!(block.unwrap_err().to_string().contains("reverted"));
     assert_eq!(requests, 1);
 }
 
