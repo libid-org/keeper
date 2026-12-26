@@ -18,7 +18,10 @@ use anyhow::{
     Context,
     Result,
 };
-use tokio::net::TcpStream;
+use tokio::{
+    net::TcpStream,
+    time::timeout,
+};
 
 use crate::config::KeeperConfig;
 
@@ -90,7 +93,7 @@ pub async fn read_once(
             .with_context(|| format!("connecting to notary at {addr}"))?;
         anyhow::Ok(issuer.notarize(socket).await)
     };
-    let Ok(connected) = tokio::time::timeout(deadline, reading).await else {
+    let Ok(connected) = timeout(deadline, reading).await else {
         tracing::warn!(issuer = %issuer, ?deadline, "session timed out, reading again");
         return Ok(None);
     };

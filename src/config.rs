@@ -259,6 +259,15 @@ impl KeeperConfig {
             if !seen.insert(resolved.name.clone()) {
                 bail!("duplicate network name '{}'", resolved.name);
             }
+            for issuer in Issuer::ALL {
+                if resolved.roots(issuer).is_none() {
+                    tracing::warn!(
+                        network = %resolved.name,
+                        issuer = %issuer,
+                        "the network names no roots contract for this issuer; its keys are not kept there"
+                    );
+                }
+            }
             out.push(resolved);
         }
         Ok(out)

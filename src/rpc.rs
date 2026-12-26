@@ -39,7 +39,10 @@ use alloy::{
         TransportFut,
     },
 };
-use reqwest::redirect::Policy;
+use reqwest::{
+    redirect::Policy,
+    Client,
+};
 use tower::{
     Layer,
     Service,
@@ -88,7 +91,7 @@ impl RpcUrl {
         limit: Duration,
         retry: Retry,
     ) -> reqwest::Result<RpcClient> {
-        let http = reqwest::Client::builder()
+        let http = Client::builder()
             .redirect(Policy::none())
             .connect_timeout(limit)
             .build()?;

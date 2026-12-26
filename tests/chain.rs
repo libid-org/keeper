@@ -1,7 +1,14 @@
 //! Reading a roots contract's trust state and the rotation it takes, against
 //! a mocked provider.
 
-use std::slice;
+use std::{
+    slice,
+    time::{
+        Duration,
+        SystemTime,
+        UNIX_EPOCH,
+    },
+};
 
 use alloy::{
     primitives::{
@@ -35,6 +42,7 @@ use keeper::{
         RootsContract,
         RootsReading,
         RotateCalldata,
+        MAX_BLOCK_AGE,
     },
     config::{
         DROP_HOLD,
@@ -60,6 +68,11 @@ fn mocked(answers: &[Vec<u8>]) -> impl Provider {
     ProviderBuilder::new().connect_mocked_client(asserter)
 }
 
+/// The host's clock at `secs`.
+fn at(secs: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(secs)
+}
+
 fn live(entries: usize) -> LiveKeys {
     LiveKeys {
         keys: vec![JwksKey {
@@ -74,7 +87,7 @@ fn live(entries: usize) -> LiveKeys {
 async fn a_contract_pinning_another_host_is_refused() {
     let provider = mocked(&[keccak256("www.googleapis.com").abi_encode()]);
     let err = JwtRoots::new(Address::ZERO, &provider)
-        .read(Issuer::Telegram, &live(1), 0)
+        .read(Issuer::Telegram, &live(1), 0, at(NOW))
         .await
         .unwrap_err();
     assert!(
@@ -91,10 +104,55 @@ async fn more_entries_than_max_keys_are_refused() {
         U256::from(4).abi_encode(),
     ]);
     let err = JwtRoots::new(Address::ZERO, &provider)
-        .read(Issuer::Telegram, &live(5), 0)
+        .read(Issuer::Telegram, &live(5), 0, at(NOW))
         .await
         .unwrap_err();
     assert!(err.to_string().contains("TooManyKeys"), "{err:#}");
+}
+
+/// A node whose latest block is older than [`MAX_BLOCK_AGE`] is refused, and
+/// one a second younger is read, as is one ahead of the host's clock.
+#[tokio::test]
+async fn a_latest_block_past_its_age_is_refused() {
+    let limit = MAX_BLOCK_AGE.as_secs();
+    for (host_now, refused) in [
+        (NOW - HOUR, false),
+        (NOW + limit, false),
+        (NOW + limit + 1, true),
+    ] {
+        let asserter = Asserter::new();
+        asserter.push_roots(Issuer::Google, NOW);
+        let trusted = U256::from(NOW + READING_LIFETIME);
+        asserter.push_success(&Bytes::from(
+            trustedHashExpiresAtCall::abi_encode_returns(&trusted),
+        ));
+        asserter.push_success(&Bytes::from(currentKeysCall::abi_encode_returns(
+            &currentKeysReturn {
+                current: Generation {
+                    observedAt: NOW,
+                    moduli: vec![B256::default()],
+                },
+                previous: Generation {
+                    observedAt: 0,
+                    moduli: Vec::new(),
+                },
+            },
+        )));
+        let provider = ProviderBuilder::new().connect_mocked_client(asserter);
+        let reading = JwtRoots::new(Address::ZERO, &provider)
+            .read(Issuer::Google, &live(1), WEEK, at(host_now))
+            .await;
+        match reading {
+            Ok(reading) => assert!(!refused, "{reading:?}"),
+            Err(e) => {
+                assert!(refused, "{e:#}");
+                assert!(
+                    e.to_string().contains("latest block is 3601 s old"),
+                    "{e:#}"
+                );
+            }
+        }
+    }
 }
 
 const NOW: u64 = 1_700_000_000;
@@ -201,7 +259,7 @@ impl Roots {
             entries: google.len(),
         };
         JwtRoots::new(Address::ZERO, &provider)
-            .read(self.issuer, &live, WEEK)
+            .read(self.issuer, &live, WEEK, at(NOW))
             .await
             .unwrap()
     }

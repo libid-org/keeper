@@ -46,6 +46,7 @@ use tokio::{
         BufReader,
     },
     net::TcpListener,
+    time::timeout,
 };
 
 const KEY: &str = "fake-api-key";
@@ -140,7 +141,7 @@ impl Endpoint {
             RootProvider::new(endpoint.rpc_url().client_with(limit, retry).unwrap());
         let requests = endpoint.requests.clone();
         let server = tokio::spawn(endpoint.serve());
-        let block = tokio::time::timeout(PATIENCE, provider.get_block_number())
+        let block = timeout(PATIENCE, provider.get_block_number())
             .await
             .expect("the call ended within its tries");
         server.abort();

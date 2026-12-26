@@ -1,7 +1,10 @@
 //! Prover-side helpers for obtaining a [`NotarizedSession`] of the JWKS reading
 //! from a running notary -- the pieces the keeper consumes.
 
-use libid_tlsn::ProverResult;
+use libid_tlsn::{
+    Error as TlsnError,
+    ProverResult,
+};
 use libid_transcript::read_msg;
 use tokio::io::{
     AsyncRead,
@@ -47,7 +50,7 @@ impl Issuer {
             |sent, recv| {
                 jwks::layout(sent, recv).ok_or_else(|| {
                     encoded = true;
-                    libid_tlsn::Error::MpcTlsFailed {
+                    TlsnError::MpcTlsFailed {
                         detail: "the reply carries a Content-Encoding".into(),
                     }
                 })

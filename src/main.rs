@@ -14,6 +14,11 @@ use keeper::{
     config::KeeperConfig,
     logs::Logs,
 };
+use tokio::{
+    runtime::Builder,
+    signal::ctrl_c,
+    time::sleep,
+};
 use tracing_subscriber::{
     util::SubscriberInitExt,
     EnvFilter,
@@ -93,10 +98,7 @@ fn main() -> ExitCode {
         }
     }
 
-    let runtime = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let runtime = match Builder::new_multi_thread().enable_all().build() {
         Ok(rt) => rt,
         Err(e) => {
             eprintln!("tokio runtime: {e}");
@@ -118,8 +120,8 @@ fn main() -> ExitCode {
                     let outcome = keeper.tick(dry_run).await;
                     tracing::info!(?outcome, "tick complete");
                     tokio::select! {
-                        _ = tokio::time::sleep(interval) => {}
-                        _ = tokio::signal::ctrl_c() => {
+                        _ = sleep(interval) => {}
+                        _ = ctrl_c() => {
                             tracing::info!("keeper shutting down");
                             return ExitCode::SUCCESS;
                         }

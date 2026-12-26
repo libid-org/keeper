@@ -18,7 +18,11 @@
 //! while the current reading still has runway) and its 7-day runway is fixed
 //! where `renewal_threshold_secs` is configurable — so the decision stays here.
 
-use std::time::Duration;
+use std::time::{
+    Duration,
+    SystemTime,
+    UNIX_EPOCH,
+};
 
 use crate::jwks::NotarizedSession;
 use alloy::{
@@ -66,6 +70,8 @@ use crate::{
 pub struct RootsReading {
     /// `(kid, verdict)` for every key the issuer currently publishes.
     pub keys: Vec<(String, KeyVerdict)>,
+    /// The renewal threshold, in seconds, the verdicts were made with.
+    pub threshold: u64,
     /// Moduli in the contract's current generation that the issuer no longer
     /// publishes. A rotation moves them to `previous`, where they lose trust
     /// after its grace period instead of at the next renewal.
@@ -93,19 +99,50 @@ impl RootsReading {
     /// dropped a key the current generation still lists and the drop hold
     /// has passed.
     pub fn needs_rotation(&self) -> bool {
-        let restoring = self.restore_held_until.is_some();
         self.capped_until.is_none()
             && ((self.held_until.is_none() && !self.dropped.is_empty())
-                || self.keys.iter().any(|(kid, v)| {
-                    v.needs_rotation() && !(restoring && self.restored.contains(kid))
-                }))
+                || self.unheld().any(KeyVerdict::needs_rotation))
+    }
+
+    /// True when a key the issuer publishes is not trusted, whatever holds, or
+    /// when outside the rotation cap the renewal of one that no hold covers has
+    /// been due for longer than [`DROP_HOLD`]. An early renewal and a dropped
+    /// key can wait for a later tick: the contract still trusts every key the
+    /// issuer publishes.
+    pub fn is_overdue(&self) -> bool {
+        self.untrusted().next().is_some()
+            || (self.capped_until.is_none()
+                && self
+                    .unheld()
+                    .any(|verdict| verdict.is_overdue(self.threshold, DROP_HOLD)))
+    }
+
+    /// Kids of the keys the issuer publishes that the contract does not trust:
+    /// their sign-ins fail.
+    pub fn untrusted(&self) -> impl Iterator<Item = &str> {
+        self.keys
+            .iter()
+            .filter(|(_, verdict)| !verdict.is_trusted())
+            .map(|(kid, _)| kid.as_str())
+    }
+
+    /// The verdicts on the keys the restore hold does not cover.
+    fn unheld(&self) -> impl Iterator<Item = &KeyVerdict> {
+        let restoring = self.restore_held_until.is_some();
+        self.keys
+            .iter()
+            .filter(move |(kid, _)| !(restoring && self.restored.contains(kid)))
+            .map(|(_, verdict)| verdict)
     }
 }
 
 /// A provider's view of the chain's clock.
 ///
 /// Its future carries no `Send` bound: nothing awaits it across threads.
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "nothing awaits its futures across threads"
+)]
 pub trait ChainClock {
     /// The latest block timestamp — the clock the contract compares expiries
     /// against, so decisions use it instead of the keeper host's wall clock.
@@ -152,6 +189,12 @@ impl RotateCalldata for NotarizedSession {
     }
 }
 
+/// The oldest latest block, by the host's clock, that a read trusts. Verdicts
+/// compare expiries against that block, so on a node that stopped following its
+/// chain no key would ever expire. The served chains average at most 13 s a
+/// block, and the holds and the renewal threshold run for hours and days.
+pub const MAX_BLOCK_AGE: Duration = Duration::from_secs(60 * 60);
+
 /// How long [`RootsContract::submit_rotation`] waits for the receipt. A rotation that lands
 /// later is read as trusted on the next tick.
 const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
@@ -159,17 +202,22 @@ const RECEIPT_TIMEOUT: Duration = Duration::from_secs(120);
 /// A roots contract: its trust state, read, and its rotation, sent.
 ///
 /// Its futures carry no `Send` bound: nothing awaits them across threads.
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "nothing awaits its futures across threads"
+)]
 pub trait RootsContract {
     /// Read the trust state of this contract, `issuer`'s roots, for every
     /// live key of the issuer and classify it against the chain's clock. Fails
     /// when the contract would refuse any reading of `live`: it pins another host
-    /// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`.
+    /// (`WrongAuthority`), or the issuer lists more than its `MAX_KEYS`. Fails
+    /// too when the latest block is older than [`MAX_BLOCK_AGE`] at `host_now`.
     async fn read(
         &self,
         issuer: Issuer,
         live: &LiveKeys,
         threshold: u64,
+        host_now: SystemTime,
     ) -> Result<RootsReading>;
 
     /// Submit `rotate(...)` to this contract with the Notary Fee attached and wait for
@@ -189,6 +237,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
         issuer: Issuer,
         live: &LiveKeys,
         threshold: u64,
+        host_now: SystemTime,
     ) -> Result<RootsReading> {
         let roots = *self.address();
         let authority = self
@@ -210,6 +259,16 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             );
         }
         let now = self.provider().chain_now().await?;
+        let host_now = host_now
+            .duration_since(UNIX_EPOCH)
+            .context("the host's clock is before 1970")?;
+        let age = host_now.as_secs().saturating_sub(now);
+        if age > MAX_BLOCK_AGE.as_secs() {
+            bail!(
+                "the node's latest block is {age} s old, more than the {} s a read trusts",
+                MAX_BLOCK_AGE.as_secs()
+            );
+        }
         let mut keys = Vec::with_capacity(live.keys.len());
         let mut expiries = Vec::with_capacity(live.keys.len());
         for key in &live.keys {
@@ -259,6 +318,7 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
             .collect();
         Ok(RootsReading {
             keys,
+            threshold,
             dropped,
             held_until: hold_end(current.observedAt, now, DROP_HOLD),
             restored,
@@ -302,12 +362,17 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
 #[cfg(feature = "test-helpers")]
 pub mod mock {
     use alloy::{
+        primitives::{
+            keccak256,
+            Bytes,
+            U256,
+        },
         rpc::types::Block,
         sol_types::SolValue,
         transports::mock::Asserter,
     };
 
-    use super::*;
+    use crate::jwks::Issuer;
 
     /// A mocked provider's answers for a roots contract.
     pub trait RootsAnswers {

@@ -1,7 +1,10 @@
 //! The tick: poll → decide → (maybe) notarize → submit. Plus the read-only
 //! status table.
 
-use std::time::Duration;
+use std::time::{
+    Duration,
+    SystemTime,
+};
 
 use alloy::{
     primitives::{
@@ -20,6 +23,7 @@ use anyhow::{
 };
 use libid_contracts::bindings::ceremony::GoogleJwtRoots as JwtRoots;
 use libid_signer::SignerSource;
+use reqwest::Client;
 
 use crate::{
     chain::{
@@ -77,7 +81,7 @@ impl Issuer {
     /// `jwks` holds the two together. reqwest decompresses what Telegram
     /// compresses.
     async fn fetch_keys(self) -> Result<LiveKeys> {
-        let client = reqwest::Client::builder()
+        let client = Client::builder()
             .timeout(POLL_TIMEOUT)
             .connect_timeout(POLL_CONNECT_TIMEOUT)
             .build()
@@ -115,7 +119,12 @@ impl Target<'_> {
     ) -> Result<RootsReading> {
         let provider = ProviderBuilder::new().connect_client(self.network.client()?);
         JwtRoots::new(self.contract, &provider)
-            .read(self.issuer, live, config.renewal_threshold_secs)
+            .read(
+                self.issuer,
+                live,
+                config.renewal_threshold_secs,
+                SystemTime::now(),
+            )
             .await
             .with_context(|| format!("reading {}", self.contract))
     }
@@ -166,7 +175,10 @@ fn targets(networks: &[ResolvedNetwork], issuer: Issuer) -> Vec<Target<'_>> {
 /// keeper implements it for the live endpoints and its suites for their
 /// doubles; nothing awaits its futures across threads, so they carry no `Send`
 /// bound.
-#[allow(async_fn_in_trait)]
+#[expect(
+    async_fn_in_trait,
+    reason = "nothing awaits its futures across threads"
+)]
 pub trait Io {
     /// `issuer`'s live key set, over plain HTTPS.
     async fn poll(&self, issuer: Issuer) -> Result<LiveKeys>;
@@ -249,6 +261,7 @@ pub trait Io {
 
         // ── decide ──────────────────────────────────────────────────────────────
         let mut needy: Vec<&Target> = Vec::new();
+        let mut overdue: Vec<&str> = Vec::new();
         for target in targets {
             let (network, contract) = (&target.network.name, target.contract);
             match self.read(target, &live).await {
@@ -307,6 +320,20 @@ pub trait Io {
                             );
                         }
                         needy.push(target);
+                        if reading.is_overdue() {
+                            overdue.push(network);
+                        }
+                    } else if reading.is_overdue() {
+                        tracing::warn!(
+                            network = %network,
+                            issuer = %issuer,
+                            contract = %contract,
+                            kids = ?reading.untrusted().collect::<Vec<_>>(),
+                            "published keys are not trusted on chain; their rotation is held"
+                        );
+                        if !dry_run {
+                            outcome.errors += 1;
+                        }
                     } else {
                         tracing::info!(
                             network = %network,
@@ -352,6 +379,7 @@ pub trait Io {
         // two sets. A rotation is paid only with a reading of the set it was
         // decided on: a restore read from the lagging backend would refresh the
         // dropped set and leave the restored key where it was, at a fee per tick.
+        // The tick fails for each contract that cannot wait for a later one.
         match LiveKeys::try_from(&reading.body[..]) {
             Ok(notarized) if notarized.same_moduli(&live) => {}
             Ok(notarized) => {
@@ -359,8 +387,10 @@ pub trait Io {
                     issuer = %issuer,
                     polled = ?live.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
                     notarized = ?notarized.keys.iter().map(|k| k.kid.as_str()).collect::<Vec<_>>(),
+                    ?overdue,
                     "the notarized reading lists another key set than the poll; submitting nothing this tick"
                 );
+                outcome.errors += overdue.len();
                 return;
             }
             Err(e) => {
