@@ -45,7 +45,7 @@ const FLOOR: U256 = uint!(5_000_000_000_000_000_U256);
 
 /// One network whose key is due or fresh, a notary on the set the poll
 /// reads, and a gas signer holding `balance` (`None`: the read fails).
-pub struct Payer {
+pub(crate) struct Payer {
     due: bool,
     balance: Option<U256>,
     submissions: Cell<usize>,
@@ -53,7 +53,7 @@ pub struct Payer {
 }
 
 impl Payer {
-    pub fn new(due: bool, balance: Option<U256>) -> Self {
+    pub(crate) fn new(due: bool, balance: Option<U256>) -> Self {
         Self {
             due,
             balance,
