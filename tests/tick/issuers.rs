@@ -18,7 +18,10 @@ use anyhow::Result;
 use crate::rotation_bound::body;
 use keeper::{
     chain::RootsReading,
-    config::ResolvedNetwork,
+    config::{
+        ResolvedNetwork,
+        DROP_HOLD,
+    },
     decision::{
         KeyVerdict,
         LiveKeys,
@@ -34,10 +37,15 @@ use keeper::{
     },
 };
 
+/// The renewal threshold the readings are classified under.
+const THRESHOLD: u64 = 7 * 24 * 60 * 60;
+
 /// Both issuers' keys are due; one issuer can be stopped by its notary or by
 /// its contract.
 #[derive(Default)]
 struct Both {
+    /// How long both renewals have been due, in seconds.
+    due_for: u64,
     /// Its notary reaches a backend with another set than its poll.
     lagging: Option<Issuer>,
     /// Its contract caps rotations.
@@ -70,8 +78,11 @@ impl Io for Both {
         Ok(RootsReading {
             keys: vec![(
                 live.keys[0].kid.clone(),
-                KeyVerdict::Expiring { secs_left: 1 },
+                KeyVerdict::Expiring {
+                    secs_left: THRESHOLD - self.due_for,
+                },
             )],
+            threshold: THRESHOLD,
             dropped: Vec::new(),
             held_until: None,
             restored: Vec::new(),
@@ -133,6 +144,26 @@ async fn each_issuer_rotates_alone_and_the_floor_is_read_once() {
     assert_eq!((outcome.contracts_read, outcome.rotations_needed), (2, 2));
     assert_eq!(both.balance_reads.get(), 1);
     assert_eq!(outcome.under_floor, 1);
+}
+
+/// A renewal that a differing set puts off fails the tick only once it has been
+/// due for longer than the hold: the keys are trusted for days yet.
+#[tokio::test]
+async fn a_renewal_put_off_fails_the_tick_after_the_hold() {
+    for (due_for, errors) in [
+        (0, 0),
+        (DROP_HOLD.as_secs(), 0),
+        (DROP_HOLD.as_secs() + 1, 1),
+    ] {
+        let both = Both {
+            due_for,
+            lagging: Some(Issuer::Telegram),
+            ..Both::default()
+        };
+        let outcome = both.tick(&[network(None)], false).await;
+        assert_eq!(*both.submitted.borrow(), [Issuer::Google]);
+        assert_eq!(outcome.errors, errors, "due for {due_for} s");
+    }
 }
 
 /// Google's contract is capped, so its pass submits nothing, and Telegram,

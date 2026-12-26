@@ -16,7 +16,9 @@ use alloy::providers::{
 use keeper::{
     logs::Logs,
     rpc::RpcUrl,
+    KeeperConfig,
 };
+use tracing::subscriber::with_default;
 use tracing_subscriber::{
     filter::LevelFilter,
     util::SubscriberInitExt,
@@ -49,8 +51,48 @@ impl io::Write for Log {
     }
 }
 
-// The only test in this binary: it installs the process-wide subscriber, as
-// the binary does.
+/// A network file that misspells Telegram's key loads: the file is read
+/// leniently. The log then names the issuer the network does not serve, and
+/// only that one.
+#[test]
+fn loading_names_an_issuer_without_a_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("sepolia.toml"),
+        "[network]\n\
+         name = \"sepolia\"\n\
+         [contracts]\n\
+         google_jwt_roots = \"0xb7a2ce28e71dbb9c877d2b5a48de33b5f0e6838d\"\n\
+         telegram_jwks_roots = \"0xb7a2ce28e71dbb9c877d2b5a48de33b5f0e6838d\"\n",
+    )
+    .unwrap();
+    let config = dir.path().join("keeper.toml");
+    std::fs::write(
+        &config,
+        "[[networks]]\n\
+         network_file = \"sepolia.toml\"\n\
+         rpc_url = \"http://127.0.0.1:1\"\n",
+    )
+    .unwrap();
+    let log = Log::default();
+    let writer = log.clone();
+    let logs = Logs {
+        filter: EnvFilter::new("info"),
+        writer: move || writer.clone(),
+    };
+    with_default(logs.subscriber(), || KeeperConfig::load(&config)).unwrap();
+    let log = log.text();
+    let told: Vec<_> = log
+        .lines()
+        .filter(|line| line.contains("names no roots contract"))
+        .collect();
+    assert_eq!(told.len(), 1, "{log}");
+    assert!(told[0].contains("sepolia"), "{log}");
+    assert!(told[0].to_lowercase().contains("telegram"), "{log}");
+}
+
+// The only test here that installs the process-wide subscriber, as the binary
+// does.
 #[tokio::test]
 async fn trace_logs_name_no_endpoint() {
     let log = Log::default();
