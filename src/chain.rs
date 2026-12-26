@@ -415,7 +415,8 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                     .context("quoting the fee of a replacement")?;
                 tx = quote.raised(raise, cap).fill(tx);
             }
-            let highest = tx.max_fee_per_gas.max(tx.gas_price) == Some(cap);
+            // The tip is at most the fee, so it reaches the cap last.
+            let highest = tx.max_priority_fee_per_gas.or(tx.gas_price) == Some(cap);
             match provider.send_transaction(tx).await {
                 Ok(sent) => break sent,
                 Err(error) if error.is_transport_error() => {
