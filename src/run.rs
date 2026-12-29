@@ -423,24 +423,24 @@ pub trait Io {
         let mut overdue: Vec<&str> = Vec::new();
         let readings = join_all(targets.iter().map(|target| self.read(target, &live)));
         for (target, reading) in targets.iter().zip(readings.await) {
-            match reading {
-                Ok(reading) => {
-                    outcome.contracts_read += 1;
-                    target.log(&reading);
-                    if reading.needs_rotation() {
-                        outcome.rotations_needed += 1;
-                        needy.push(target);
-                        if reading.is_overdue() {
-                            overdue.push(&target.network.name);
-                        }
-                    } else if reading.is_overdue() && !dry_run {
-                        outcome.errors += 1;
-                    }
-                }
+            let reading = match reading {
+                Ok(reading) => reading,
                 Err(e) => {
                     tracing::warn!(network = %target.network.name, issuer = %issuer, error = format_args!("{e:#}"), "network read failed");
                     outcome.errors += 1;
+                    continue;
                 }
+            };
+            outcome.contracts_read += 1;
+            target.log(&reading);
+            if reading.needs_rotation() {
+                outcome.rotations_needed += 1;
+                needy.push(target);
+                if reading.is_overdue() {
+                    overdue.push(&target.network.name);
+                }
+            } else if reading.is_overdue() && !dry_run {
+                outcome.errors += 1;
             }
         }
 
