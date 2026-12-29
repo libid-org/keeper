@@ -17,7 +17,10 @@ use alloy::{
     },
     providers::PendingTransactionError,
 };
-use anyhow::Result;
+use anyhow::{
+    bail,
+    Result,
+};
 use tokio::{
     sync::Barrier,
     time::timeout,
@@ -58,6 +61,8 @@ struct Pair {
     sends: Barrier,
     /// How many readings each contract answers as due before a rotation lands.
     due_readings: usize,
+    /// The network whose contracts cannot be read.
+    unreadable: Option<&'static str>,
     read: Cell<usize>,
     sent: RefCell<Vec<(String, Issuer)>>,
 }
@@ -68,6 +73,7 @@ impl Pair {
             reads: Barrier::new(2),
             sends: Barrier::new(2),
             due_readings,
+            unreadable: None,
             read: Cell::new(0),
             sent: RefCell::default(),
         }
@@ -97,10 +103,13 @@ impl Io for Pair {
         LiveKeys::try_from(&body(&[1])[..])
     }
 
-    async fn read(&self, _target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
+    async fn read(&self, target: &Target<'_>, live: &LiveKeys) -> Result<RootsReading> {
         let earlier = self.read.replace(self.read.get() + 1);
         if earlier < 2 {
             self.reads.wait().await;
+        }
+        if self.unreadable == Some(target.network.name.as_str()) {
+            bail!("the node is away");
         }
         let due = earlier < 2 * self.due_readings;
         let verdict = if due {
@@ -163,6 +172,19 @@ async fn the_networks_go_beside_each_other() {
     assert_eq!(outcome.contracts_read, 2);
     assert_eq!(outcome.rotations_submitted, 1);
     assert_eq!(outcome.errors, 1);
+}
+
+/// The first network's roots cannot be read: the tick fails, and the second still
+/// gets its rotation.
+#[tokio::test]
+async fn an_unreadable_network_leaves_the_next_its_rotation() {
+    let pair = Pair {
+        unreadable: Some(SILENT),
+        ..Pair::new(usize::MAX / 2)
+    };
+    let outcome = pair.tick(&[Issuer::Telegram]).await;
+    assert_eq!((outcome.contracts_read, outcome.errors), (1, 1));
+    assert_eq!(*pair.sent.borrow(), [(OTHER.into(), Issuer::Telegram)]);
 }
 
 /// Google's rotation on one network got no receipt: Telegram's, by the same
