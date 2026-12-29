@@ -145,6 +145,139 @@ impl Target<'_> {
             .with_context(|| format!("reading {}", self.contract))
     }
 
+    /// Log what `reading` calls for, or what holds it.
+    fn log(&self, reading: &RootsReading) {
+        let (network, issuer, contract) =
+            (&self.network.name, self.issuer, self.contract);
+        for modulus in &reading.dropped {
+            match reading.held_until {
+                Some(held_until) => tracing::info!(
+                    network = %network,
+                    issuer = %issuer,
+                    contract = %contract,
+                    modulus = %modulus,
+                    held_until,
+                    "the issuer no longer publishes this current key; its rotation is held"
+                ),
+                None => tracing::info!(
+                    network = %network,
+                    issuer = %issuer,
+                    contract = %contract,
+                    modulus = %modulus,
+                    "rotation required: the issuer no longer publishes this current key"
+                ),
+            }
+        }
+        if let Some(held_until) = reading.restore_held_until {
+            for kid in &reading.restored {
+                tracing::info!(
+                    network = %network,
+                    issuer = %issuer,
+                    contract = %contract,
+                    kid = %kid,
+                    held_until,
+                    "the issuer publishes this previous key again; its restore is held"
+                );
+            }
+        }
+        if let Some(capped_until) = reading.capped_until {
+            tracing::info!(
+                network = %network,
+                issuer = %issuer,
+                contract = %contract,
+                capped_until,
+                "two readings inside the cap; no rotation until it ends"
+            );
+        }
+        if reading.needs_rotation() {
+            for (kid, verdict) in &reading.keys {
+                tracing::info!(
+                    network = %network,
+                    issuer = %issuer,
+                    contract = %contract,
+                    kid = %kid,
+                    verdict = verdict.label(),
+                    "rotation required"
+                );
+            }
+        } else if reading.is_overdue() {
+            tracing::warn!(
+                network = %network,
+                issuer = %issuer,
+                contract = %contract,
+                kids = ?reading.untrusted().collect::<Vec<_>>(),
+                "published keys are not trusted on chain; their rotation is held"
+            );
+        } else {
+            tracing::info!(
+                network = %network,
+                issuer = %issuer,
+                contract = %contract,
+                "up-to-date, no rotation needed"
+            );
+        }
+    }
+
+    /// Print `reading` as rows of the status table.
+    fn print(&self, reading: &RootsReading) {
+        let (network, issuer, contract) =
+            (&self.network.name, self.issuer, self.contract);
+        for (kid, verdict) in &reading.keys {
+            let left = match verdict {
+                KeyVerdict::Fresh { secs_left } | KeyVerdict::Expiring { secs_left } => {
+                    human_secs(*secs_left)
+                }
+                KeyVerdict::Expired => "expired".into(),
+                KeyVerdict::Untrusted => "-".into(),
+            };
+            println!(
+                "{:<10} {:<16} {:<46} {:<12} {}",
+                issuer,
+                network,
+                kid,
+                left,
+                verdict.label()
+            );
+        }
+        for modulus in &reading.dropped {
+            match reading.held_until {
+                Some(held_until) => println!(
+                    "{:<10} {:<16} {modulus} dropped by the issuer, rotation held until {held_until}",
+                    issuer, network
+                ),
+                None => println!(
+                    "{:<10} {:<16} {modulus} dropped by the issuer",
+                    issuer, network
+                ),
+            }
+        }
+        if let Some(held_until) = reading.restore_held_until {
+            for kid in &reading.restored {
+                println!(
+                    "{:<10} {:<16} {kid} published again, restore held until {held_until}",
+                    issuer, network
+                );
+            }
+        }
+        if let Some(capped_until) = reading.capped_until {
+            println!(
+                "{:<10} {:<16} two readings inside the cap, none until {capped_until}",
+                issuer, network
+            );
+        }
+        println!(
+            "{:<10} {:<16} {} => {}",
+            issuer,
+            network,
+            contract,
+            if reading.needs_rotation() {
+                "NEEDS ROTATION"
+            } else {
+                "up-to-date"
+            }
+        );
+    }
+
     /// Submit one rotation, decided at `block`, with the network's gas signer,
     /// which also pays the Notary Fee.
     pub async fn submit(&self, calldata: Vec<u8>, block: u64) -> Result<()> {
@@ -290,88 +423,22 @@ pub trait Io {
         let mut overdue: Vec<&str> = Vec::new();
         let readings = join_all(targets.iter().map(|target| self.read(target, &live)));
         for (target, reading) in targets.iter().zip(readings.await) {
-            let (network, contract) = (&target.network.name, target.contract);
             match reading {
                 Ok(reading) => {
                     outcome.contracts_read += 1;
-                    for modulus in &reading.dropped {
-                        match reading.held_until {
-                            Some(held_until) => tracing::info!(
-                                network = %network,
-                                issuer = %issuer,
-                                contract = %contract,
-                                modulus = %modulus,
-                                held_until,
-                                "the issuer no longer publishes this current key; its rotation is held"
-                            ),
-                            None => tracing::info!(
-                                network = %network,
-                                issuer = %issuer,
-                                contract = %contract,
-                                modulus = %modulus,
-                                "rotation required: the issuer no longer publishes this current key"
-                            ),
-                        }
-                    }
-                    if let Some(held_until) = reading.restore_held_until {
-                        for kid in &reading.restored {
-                            tracing::info!(
-                                network = %network,
-                                issuer = %issuer,
-                                contract = %contract,
-                                kid = %kid,
-                                held_until,
-                                "the issuer publishes this previous key again; its restore is held"
-                            );
-                        }
-                    }
-                    if let Some(capped_until) = reading.capped_until {
-                        tracing::info!(
-                            network = %network,
-                            issuer = %issuer,
-                            contract = %contract,
-                            capped_until,
-                            "two readings inside the cap; no rotation until it ends"
-                        );
-                    }
+                    target.log(&reading);
                     if reading.needs_rotation() {
                         outcome.rotations_needed += 1;
-                        for (kid, verdict) in &reading.keys {
-                            tracing::info!(
-                                network = %network,
-                                issuer = %issuer,
-                                contract = %contract,
-                                kid = %kid,
-                                verdict = verdict.label(),
-                                "rotation required"
-                            );
-                        }
                         needy.push(target);
                         if reading.is_overdue() {
-                            overdue.push(network);
+                            overdue.push(&target.network.name);
                         }
-                    } else if reading.is_overdue() {
-                        tracing::warn!(
-                            network = %network,
-                            issuer = %issuer,
-                            contract = %contract,
-                            kids = ?reading.untrusted().collect::<Vec<_>>(),
-                            "published keys are not trusted on chain; their rotation is held"
-                        );
-                        if !dry_run {
-                            outcome.errors += 1;
-                        }
-                    } else {
-                        tracing::info!(
-                            network = %network,
-                            issuer = %issuer,
-                            contract = %contract,
-                            "up-to-date, no rotation needed"
-                        );
+                    } else if reading.is_overdue() && !dry_run {
+                        outcome.errors += 1;
                     }
                 }
                 Err(e) => {
-                    tracing::warn!(network = %network, issuer = %issuer, error = format_args!("{e:#}"), "network read failed");
+                    tracing::warn!(network = %target.network.name, issuer = %issuer, error = format_args!("{e:#}"), "network read failed");
                     outcome.errors += 1;
                 }
             }
@@ -595,71 +662,21 @@ impl Keeper {
                     continue;
                 }
             };
-            for target in targets {
-                let (network, contract) = (target.network, target.contract);
-                match target.read(&self.config, &live).await {
+            let readings = join_all(
+                targets
+                    .iter()
+                    .map(|target| target.read(&self.config, &live)),
+            );
+            for (target, reading) in targets.iter().zip(readings.await) {
+                match reading {
                     Ok(reading) => {
-                        for (kid, verdict) in &reading.keys {
-                            let left = match verdict {
-                                KeyVerdict::Fresh { secs_left }
-                                | KeyVerdict::Expiring { secs_left } => {
-                                    human_secs(*secs_left)
-                                }
-                                KeyVerdict::Expired => "expired".into(),
-                                KeyVerdict::Untrusted => "-".into(),
-                            };
-                            println!(
-                                "{:<10} {:<16} {:<46} {:<12} {}",
-                                issuer,
-                                network.name,
-                                kid,
-                                left,
-                                verdict.label()
-                            );
-                        }
-                        for modulus in &reading.dropped {
-                            match reading.held_until {
-                                Some(held_until) => println!(
-                                    "{:<10} {:<16} {modulus} dropped by the issuer, rotation held until {held_until}",
-                                    issuer, network.name
-                                ),
-                                None => println!(
-                                    "{:<10} {:<16} {modulus} dropped by the issuer",
-                                    issuer, network.name
-                                ),
-                            }
-                        }
-                        if let Some(held_until) = reading.restore_held_until {
-                            for kid in &reading.restored {
-                                println!(
-                                    "{:<10} {:<16} {kid} published again, restore held until {held_until}",
-                                    issuer, network.name
-                                );
-                            }
-                        }
-                        if let Some(capped_until) = reading.capped_until {
-                            println!(
-                                "{:<10} {:<16} two readings inside the cap, none until {capped_until}",
-                                issuer, network.name
-                            );
-                        }
-                        println!(
-                            "{:<10} {:<16} {} => {}",
-                            issuer,
-                            network.name,
-                            contract,
-                            if reading.needs_rotation() {
-                                "NEEDS ROTATION"
-                            } else {
-                                "up-to-date"
-                            }
-                        );
+                        target.print(&reading);
                     }
                     Err(e) => {
                         failures += 1;
                         println!(
                             "{:<10} {:<16} read failed: {e:#}",
-                            issuer, network.name
+                            issuer, target.network.name
                         );
                     }
                 }

@@ -3,6 +3,11 @@
 
 use std::{
     slice,
+    sync::Arc,
+    task::{
+        Context,
+        Poll,
+    },
     time::{
         Duration,
         SystemTime,
@@ -22,11 +27,25 @@ use alloy::{
         Provider,
         ProviderBuilder,
     },
+    rpc::{
+        client::ClientBuilder,
+        json_rpc::{
+            RequestPacket,
+            ResponsePacket,
+        },
+    },
     sol_types::{
         SolCall,
         SolValue,
     },
-    transports::mock::Asserter,
+    transports::{
+        mock::{
+            Asserter,
+            MockTransport,
+        },
+        TransportError,
+        TransportFut,
+    },
 };
 use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
     self as JwtRoots,
@@ -58,6 +77,11 @@ use keeper::{
         NotarizedSession,
     },
 };
+use tokio::{
+    sync::Barrier,
+    time::timeout,
+};
+use tower::Service;
 
 /// A provider answering `eth_call`s from `answers`, in order.
 fn mocked(answers: &[Vec<u8>]) -> impl Provider {
@@ -236,8 +260,9 @@ impl Roots {
         }
     }
 
-    /// [`RootsContract::read`] of `google` against this contract at `NOW`.
-    async fn read(&self, google: &[JwksKey]) -> RootsReading {
+    /// This contract's answers to a [`RootsContract::read`] of `google` at
+    /// `NOW`.
+    fn answers(&self, google: &[JwksKey]) -> Asserter {
         let asserter = Asserter::new();
         asserter.push_roots(self.issuer, NOW);
         for key in google {
@@ -253,16 +278,87 @@ impl Roots {
         asserter.push_success(&Bytes::from(currentKeysCall::abi_encode_returns(
             &generations,
         )));
-        let provider = ProviderBuilder::new().connect_mocked_client(asserter);
+        asserter
+    }
+
+    /// [`RootsContract::read`] of `google` against this contract at `NOW`.
+    async fn read(&self, google: &[JwksKey]) -> RootsReading {
+        let answers = self.answers(google);
+        let provider = ProviderBuilder::new().connect_mocked_client(answers);
+        self.read_through(&provider, google).await
+    }
+
+    /// The same read through `provider`.
+    async fn read_through(
+        &self,
+        provider: &impl Provider,
+        google: &[JwksKey],
+    ) -> RootsReading {
         let live = LiveKeys {
             keys: google.to_vec(),
             entries: google.len(),
         };
-        JwtRoots::new(Address::ZERO, &provider)
+        JwtRoots::new(Address::ZERO, provider)
             .read(self.issuer, &live, WEEK, at(NOW))
             .await
             .unwrap()
     }
+}
+
+/// A mocked endpoint that answers no read of a key's expiry before it holds
+/// one for each key.
+#[derive(Clone)]
+struct Gathering {
+    inner: MockTransport,
+    keys: Arc<Barrier>,
+}
+
+impl Service<RequestPacket> for Gathering {
+    type Response = ResponsePacket;
+    type Error = TransportError;
+    type Future = TransportFut<'static>;
+
+    fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), TransportError>> {
+        self.inner.poll_ready(cx)
+    }
+
+    fn call(&mut self, request: RequestPacket) -> TransportFut<'static> {
+        let selector = Bytes::from(trustedHashExpiresAtCall::SELECTOR).to_string();
+        let of_a_key = request.requests().iter().any(|call| {
+            call.params()
+                .is_some_and(|params| params.get().contains(&selector))
+        });
+        let Self { mut inner, keys } = self.clone();
+        Box::pin(async move {
+            if of_a_key {
+                keys.wait().await;
+            }
+            inner.call(request).await
+        })
+    }
+}
+
+/// The node is asked for every key's expiry at once, and each verdict stands
+/// beside its own kid, in the order the issuer lists the keys.
+#[tokio::test]
+async fn the_expiries_of_all_keys_are_read_side_by_side() {
+    let keys = [key("k1", 1), key("k2", 2), key("k3", 3)];
+    let roots = Roots::new(keys.iter().map(|key| key.modulus_hash).collect(), NOW);
+    let endpoint = Gathering {
+        inner: MockTransport::new(roots.answers(&keys)),
+        keys: Arc::new(Barrier::new(keys.len())),
+    };
+    let client = ClientBuilder::default().transport(endpoint, true);
+    let provider = ProviderBuilder::new().connect_client(client);
+    let reading = timeout(
+        Duration::from_secs(10),
+        roots.read_through(&provider, &keys),
+    )
+    .await
+    .expect("the node got every key's read before it answered one");
+    let kids: Vec<_> = reading.keys.iter().map(|(kid, _)| kid.as_str()).collect();
+    assert_eq!(kids, ["k1", "k2", "k3"]);
+    assert_eq!(reading.untrusted().count(), 0, "{reading:?}");
 }
 
 /// Google dropped K2 and still publishes K1, both fresh on chain, and the

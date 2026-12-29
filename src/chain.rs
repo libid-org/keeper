@@ -53,6 +53,7 @@ use anyhow::{
     Context,
     Result,
 };
+use futures::future::try_join_all;
 // `JwtRootsBase`'s ABI, which `TelegramJwtRoots` shares.
 use libid_contracts::bindings::ceremony::GoogleJwtRoots::{
     self as JwtRoots,
@@ -319,19 +320,21 @@ impl<P: Provider> RootsContract for JwtRootsInstance<P> {
                 MAX_BLOCK_AGE.as_secs()
             );
         }
-        let mut keys = Vec::with_capacity(live.keys.len());
-        let mut expiries = Vec::with_capacity(live.keys.len());
-        for key in &live.keys {
-            let expiry = self
-                .trustedHashExpiresAt(key.modulus_hash)
+        let expiries = live.keys.iter().map(async |key| {
+            self.trustedHashExpiresAt(key.modulus_hash)
                 .block(block.into())
                 .call()
                 .await
-                .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))?;
-            let expiry = to_expiry(expiry);
-            keys.push((key.kid.clone(), key_verdict(expiry, now, threshold)));
-            expiries.push(expiry);
-        }
+                .map(to_expiry)
+                .with_context(|| format!("trustedHashExpiresAt({}) failed", key.kid))
+        });
+        let expiries = try_join_all(expiries).await?;
+        let keys = live
+            .keys
+            .iter()
+            .zip(&expiries)
+            .map(|(key, expiry)| (key.kid.clone(), key_verdict(*expiry, now, threshold)))
+            .collect();
         let generations = self
             .currentKeys()
             .block(block.into())
