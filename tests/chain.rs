@@ -70,6 +70,7 @@ use keeper::{
     },
     decision::{
         JwksKey,
+        KeyVerdict,
         LiveKeys,
     },
     jwks::{
@@ -306,10 +307,13 @@ impl Roots {
 }
 
 /// A mocked endpoint that answers no read of a key's expiry before it holds
-/// one for each key.
+/// one for each key. It answers each by the hash asked for, and every other
+/// call from `inner`.
 #[derive(Clone)]
 struct Gathering {
     inner: MockTransport,
+    /// Each key's hash and the time it is trusted until.
+    expiries: Vec<(B256, u64)>,
     keys: Arc<Barrier>,
 }
 
@@ -323,17 +327,27 @@ impl Service<RequestPacket> for Gathering {
     }
 
     fn call(&mut self, request: RequestPacket) -> TransportFut<'static> {
-        let selector = Bytes::from(trustedHashExpiresAtCall::SELECTOR).to_string();
-        let of_a_key = request.requests().iter().any(|call| {
-            call.params()
-                .is_some_and(|params| params.get().contains(&selector))
-        });
-        let Self { mut inner, keys } = self.clone();
+        let asks_for = |hash: &B256| {
+            let calldata =
+                [&trustedHashExpiresAtCall::SELECTOR[..], hash.as_slice()].concat();
+            let calldata = Bytes::from(calldata).to_string();
+            request.requests().iter().any(|call| {
+                call.params()
+                    .is_some_and(|params| params.get().contains(&calldata))
+            })
+        };
+        let Some((_, expiry)) = self.expiries.iter().find(|(hash, _)| asks_for(hash))
+        else {
+            return self.inner.call(request);
+        };
+        let answer = Asserter::new();
+        answer.push_success(&Bytes::from(trustedHashExpiresAtCall::abi_encode_returns(
+            &U256::from(*expiry),
+        )));
+        let keys = self.keys.clone();
         Box::pin(async move {
-            if of_a_key {
-                keys.wait().await;
-            }
-            inner.call(request).await
+            keys.wait().await;
+            MockTransport::new(answer).call(request).await
         })
     }
 }
@@ -343,9 +357,13 @@ impl Service<RequestPacket> for Gathering {
 #[tokio::test]
 async fn the_expiries_of_all_keys_are_read_side_by_side() {
     let keys = [key("k1", 1), key("k2", 2), key("k3", 3)];
-    let roots = Roots::new(keys.iter().map(|key| key.modulus_hash).collect(), NOW);
+    let left = [4 * WEEK, 2 * WEEK, 3 * WEEK];
+    let hashes = keys.iter().map(|key| key.modulus_hash);
+    let roots = Roots::new(hashes.clone().collect(), NOW);
     let endpoint = Gathering {
-        inner: MockTransport::new(roots.answers(&keys)),
+        // The expiries are not among its answers.
+        inner: MockTransport::new(roots.answers(&[])),
+        expiries: hashes.zip(left.map(|left| NOW + left)).collect(),
         keys: Arc::new(Barrier::new(keys.len())),
     };
     let client = ClientBuilder::default().transport(endpoint, true);
@@ -356,9 +374,11 @@ async fn the_expiries_of_all_keys_are_read_side_by_side() {
     )
     .await
     .expect("the node got every key's read before it answered one");
-    let kids: Vec<_> = reading.keys.iter().map(|(kid, _)| kid.as_str()).collect();
-    assert_eq!(kids, ["k1", "k2", "k3"]);
-    assert_eq!(reading.untrusted().count(), 0, "{reading:?}");
+    let expected = ["k1", "k2", "k3"]
+        .map(str::to_owned)
+        .into_iter()
+        .zip(left.map(|secs_left| KeyVerdict::Fresh { secs_left }));
+    assert_eq!(reading.keys, expected.collect::<Vec<_>>());
 }
 
 /// Google dropped K2 and still publishes K1, both fresh on chain, and the
