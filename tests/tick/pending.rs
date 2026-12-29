@@ -292,9 +292,9 @@ impl Node {
         let network = network();
         let (wallet, sender) = network.payer().await?;
         let client = RpcClient::new(self.clone(), true);
-        let provider = network.sender(wallet, client)?;
+        let provider = network.sender(wallet.clone(), client)?;
         JwtRoots::new(Address::ZERO, &provider)
-            .submit_rotation(calldata.to_vec(), sender, DECIDED, U256::from(CAP))
+            .submit_rotation(calldata.to_vec(), *sender, DECIDED, U256::from(CAP))
             .await?;
         Ok(())
     }

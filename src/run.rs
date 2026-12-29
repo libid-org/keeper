@@ -26,7 +26,6 @@ use anyhow::{
 };
 use futures::future::join_all;
 use libid_contracts::bindings::ceremony::GoogleJwtRoots as JwtRoots;
-use libid_signer::SignerSource;
 use reqwest::Client;
 use tokio::time::timeout;
 
@@ -283,7 +282,7 @@ impl Target<'_> {
     pub async fn submit(&self, calldata: Vec<u8>, block: u64) -> Result<()> {
         let network = self.network;
         let (wallet, sender) = network.payer().await?;
-        let provider = network.sender(wallet, network.client()?)?;
+        let provider = network.sender(wallet.clone(), network.client()?)?;
         tracing::info!(
             network = %network.name,
             contract = %self.contract,
@@ -291,7 +290,7 @@ impl Target<'_> {
             "submitting rotate()"
         );
         let (tx_hash, gas_used) = JwtRoots::new(self.contract, &provider)
-            .submit_rotation(calldata, sender, block, network.fee_cap()?.wei)
+            .submit_rotation(calldata, *sender, block, network.fee_cap()?.wei)
             .await?;
         tracing::info!(
             network = %network.name,
@@ -590,7 +589,7 @@ impl Io for Live<'_> {
         let (_, payer) = network.payer().await?;
         let provider = ProviderBuilder::new().connect_client(network.client()?);
         provider
-            .get_balance(payer)
+            .get_balance(*payer)
             .await
             .with_context(|| format!("reading the balance of {payer}"))
     }
@@ -616,14 +615,14 @@ impl Keeper {
     pub fn check_can_submit(&self) -> Result<()> {
         ProofSource::from_config(&self.config)?;
         for network in &self.networks {
-            let spec = network.signer.as_deref().with_context(|| {
+            let signer = network.signer.as_ref().with_context(|| {
                 format!(
                     "network '{}' has no gas signer — set `signer` at the top level or \
                      on the network entry (or use --dry-run to only report)",
                     network.name
                 )
             })?;
-            SignerSource::from_spec(spec).map_err(|e| {
+            signer.source().map_err(|e| {
                 anyhow::anyhow!("network '{}' gas signer spec: {e}", network.name)
             })?;
             network.fee_cap()?;
