@@ -8,7 +8,10 @@ mod networks;
 mod pending;
 mod rotation_bound;
 
-use std::time::Duration;
+use std::{
+    ptr,
+    time::Duration,
+};
 
 use alloy::primitives::{
     Address,
@@ -31,7 +34,7 @@ fn network(signer: Option<&str>) -> ResolvedNetwork {
         name: "n".into(),
         rpc_url: format!("http://127.0.0.1:1/v2/{KEY}").parse().unwrap(),
         rpc_timeout: Duration::from_secs(10),
-        signer: signer.map(str::to_string),
+        signer: signer.map(|spec| spec.to_string().into()),
         google_jwt_roots: Some(Address::ZERO),
         telegram_jwt_roots: None,
         balance_floor: None,
@@ -137,4 +140,12 @@ async fn a_failed_submission_names_no_endpoint() {
     assert!(message.contains("quoteRotation() failed"), "{message}");
     assert!(message.contains("error sending request"), "{message}");
     assert!(!message.contains(KEY), "{message}");
+}
+
+/// Built anew, a KMS key's wallet asks AWS for the public key each time.
+#[tokio::test]
+async fn a_network_builds_its_payer_once() {
+    let network = network(Some(&"ab".repeat(32)));
+    let first = network.payer().await.unwrap();
+    assert!(ptr::eq(first, network.payer().await.unwrap()));
 }

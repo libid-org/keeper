@@ -41,8 +41,12 @@ use anyhow::{
     Context,
     Result,
 };
-use libid_signer::SignerSource;
+use libid_signer::{
+    SignerError,
+    SignerSource,
+};
 use serde::Deserialize;
+use tokio::sync::OnceCell;
 use toml::de;
 
 use crate::{
@@ -180,8 +184,8 @@ pub struct ResolvedNetwork {
     pub rpc_url: RpcUrl,
     /// How long one call to `rpc_url` may go unanswered.
     pub rpc_timeout: Duration,
-    /// Gas signer spec (per-network override, else the global default).
-    pub signer: Option<String>,
+    /// The gas signer (per-network override, else the global default).
+    pub signer: Option<GasSigner>,
     /// The `GoogleJwtRoots` proxy on this network.
     pub google_jwt_roots: Option<Address>,
     /// The `TelegramJwtRoots` proxy on this network.
@@ -190,6 +194,44 @@ pub struct ResolvedNetwork {
     pub balance_floor: Option<U256>,
     /// The most wei per gas a send on this network may pay.
     pub max_fee_per_gas: Option<U256>,
+}
+
+/// The gas signer of one network: its spec, and its wallet once that is built.
+#[derive(Debug, Clone)]
+pub struct GasSigner {
+    spec: String,
+    /// The wallet and its address. For a KMS key a build asks AWS for the public key.
+    payer: OnceCell<(EthereumWallet, Address)>,
+}
+
+impl From<String> for GasSigner {
+    fn from(spec: String) -> Self {
+        Self {
+            spec,
+            payer: OnceCell::new(),
+        }
+    }
+}
+
+impl GasSigner {
+    /// What the spec names, by its shape alone.
+    pub fn source(&self) -> Result<SignerSource, SignerError> {
+        SignerSource::from_spec(&self.spec)
+    }
+
+    /// Its wallet and address, built by the first call that succeeds.
+    async fn payer(&self) -> Result<&(EthereumWallet, Address)> {
+        let build = async || {
+            let source = self
+                .source()
+                .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
+            source
+                .build_wallet(None)
+                .await
+                .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))
+        };
+        self.payer.get_or_try_init(build).await
+    }
 }
 
 /// A TOML document that does not parse, placed by line and column without the
@@ -365,7 +407,7 @@ impl NetworkEntry {
             name,
             rpc_url,
             rpc_timeout,
-            signer,
+            signer: signer.map(GasSigner::from),
             google_jwt_roots,
             telegram_jwt_roots,
             balance_floor: self.balance_floor,
@@ -416,17 +458,13 @@ impl ResolvedNetwork {
     }
 
     /// The gas signer's wallet and address: it pays the gas and the Notary
-    /// Fee of every rotation on this network.
-    pub async fn payer(&self) -> Result<(EthereumWallet, Address)> {
-        let spec = self.signer.as_deref().with_context(|| {
+    /// Fee of every rotation on this network. Built once, and again only after
+    /// a failure.
+    pub async fn payer(&self) -> Result<&(EthereumWallet, Address)> {
+        let signer = self.signer.as_ref().with_context(|| {
             format!("network '{}' has no gas signer configured", self.name)
         })?;
-        let source = SignerSource::from_spec(spec)
-            .map_err(|e| anyhow::anyhow!("gas signer spec: {e}"))?;
-        source
-            .build_wallet(None)
-            .await
-            .map_err(|e| anyhow::anyhow!("gas signer build: {e}"))
+        signer.payer().await
     }
 }
 

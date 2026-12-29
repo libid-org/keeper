@@ -82,6 +82,7 @@ tokio = { version = "1", features = [
     "io-util",
     "time",
     "signal",
+    "sync",
 ] }
 toml = "1"
 # The RPC client's layers implement alloy's transport, a tower `Service`.
@@ -99,7 +100,6 @@ test-helpers = []
 [dev-dependencies]
 keeper = { path = ".", features = ["test-helpers"] }
 tempfile = "3"
-tokio = { version = "1", features = ["sync"] }
 
 # libid-tlsn's own manifest names libid-transcript by path, which a git
 # checkout resolves to the git copy. This points it at the crates.io release

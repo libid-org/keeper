@@ -128,7 +128,7 @@ fn network(balance_floor: Option<U256>) -> ResolvedNetwork {
         name: "n".into(),
         rpc_url: "http://127.0.0.1:1".parse().unwrap(),
         rpc_timeout: Duration::from_secs(10),
-        signer: Some("ab".repeat(32)),
+        signer: Some("ab".repeat(32).into()),
         google_jwt_roots: Some(Address::ZERO),
         telegram_jwt_roots: Some(Address::repeat_byte(1)),
         balance_floor,
