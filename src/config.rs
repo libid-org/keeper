@@ -17,6 +17,7 @@
 
 use std::{
     collections::HashSet,
+    fmt,
     path::{
         Path,
         PathBuf,
@@ -111,6 +112,8 @@ pub struct KeeperConfig {
     /// Default gas signer spec for every network: a 64-char hex private key
     /// (with or without `0x`) or an AWS KMS id/alias/ARN. Classified by
     /// shape via `libid_signer::SignerSource::from_spec`.
+    /// The key is read once: a KMS alias moved to another key counts from the
+    /// next start, and until then every rotation fails to sign.
     #[serde(default)]
     pub signer: Option<String>,
     /// The networks to keep fresh.
@@ -154,7 +157,8 @@ pub struct NetworkEntry {
     /// the roots addresses — the file is the source of truth for them.
     #[serde(default)]
     pub network_file: Option<PathBuf>,
-    /// Per-network gas signer spec, overriding the global `signer`.
+    /// Per-network gas signer spec, overriding the global `signer`, and
+    /// read once as that one is: a moved KMS alias counts from the next start.
     #[serde(default)]
     pub signer: Option<String>,
     /// The signer's balance, in wei, under which a tick fails once its work
@@ -197,11 +201,18 @@ pub struct ResolvedNetwork {
 }
 
 /// The gas signer of one network: its spec, and its wallet once that is built.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct GasSigner {
     spec: String,
     /// The wallet and its address. For a KMS key a build asks AWS for the public key.
     payer: OnceCell<(EthereumWallet, Address)>,
+}
+
+impl fmt::Debug for GasSigner {
+    // The spec may be a private key.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_tuple("GasSigner").field(&self.source()).finish()
+    }
 }
 
 impl From<String> for GasSigner {

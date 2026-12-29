@@ -149,3 +149,11 @@ async fn a_network_builds_its_payer_once() {
     let first = network.payer().await.unwrap();
     assert!(ptr::eq(first, network.payer().await.unwrap()));
 }
+
+#[test]
+fn a_printed_network_names_its_signer_without_the_key() {
+    let key = "ab".repeat(32);
+    let printed = format!("{:?}", network(Some(&key)));
+    assert!(printed.contains("local private key"), "{printed}");
+    assert!(!printed.contains(&key), "{printed}");
+}
