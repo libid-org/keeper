@@ -174,10 +174,11 @@ impl Endpoint {
                 if read == 0 || line == "\r\n" {
                     break;
                 }
-                if let Some((name, value)) = line.split_once(':') {
-                    if name.eq_ignore_ascii_case("content-length") {
-                        length = value.trim().parse().unwrap();
-                    }
+                let header = line
+                    .split_once(':')
+                    .filter(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+                if let Some((_, value)) = header {
+                    length = value.trim().parse().unwrap();
                 }
             }
             let mut body = vec![0; length];
