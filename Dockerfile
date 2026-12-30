@@ -24,7 +24,7 @@
 # Pin the builder to bookworm so its glibc matches the bookworm-slim runtime
 # stage below. A bare `-slim` tag floats to newer Debian (trixie), producing
 # binaries that need GLIBC_2.38+ and fail on bookworm (glibc 2.36) at runtime.
-FROM rust:1.98.1-slim-bookworm@sha256:ebd900bae66fd508b466cef82d64a83a5fb34682e4c8b2797a42908bddc95a57 AS builder
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS builder
 
 # git: the libid-rs and tlsn dependencies are git sources. Nothing else is
 # needed — the TLS stack is rustls (aws-lc-sys/ring), so there is no
