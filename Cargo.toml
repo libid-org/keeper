@@ -26,14 +26,17 @@ path = "src/main.rs"
 # The same release the notary takes, so a keeper and a notary built from these
 # manifests share one copy of every type: `NotarizedSession` is
 # libid-transcript's `AttestationWire`, the frame both sides read and write,
-# and both sides run the tlsn pin libid-tlsn carries. Moves with the notary's
-# pin, never on its own.
-libid-crypto = "0.11.1"
-libid-signer = "0.11.1"
+# and both sides run the tlsn pin the prover's crate carries. One of the two
+# provers below matches each notary this keeper may meet.
+libid-crypto = "0.12.1"
+libid-signer = "0.12.1"
 # The JWKS prover runs the MPC-TLS session itself (libid-tlsn, git-only), and
 # states its layout and reads the frame back (libid-transcript).
-libid-tlsn = { git = "https://github.com/libid-org/libID-rs", tag = "v0.11.1" }
-libid-transcript = "0.11.1"
+libid-tlsn = { git = "https://github.com/libid-org/libID-rs", rev = "1b117090d12581cd97914a5c56110fdbace3a930" }
+# The same driver over the tlsn fork whose session setup uses SoftSpoken OT, for
+# notaries built on that fork.
+libid-tlsn-softspoken = { git = "https://github.com/libid-org/libID-rs", rev = "1b117090d12581cd97914a5c56110fdbace3a930" }
+libid-transcript = "0.12.1"
 
 # ── contract bindings + deploy helpers ──────────────────────────────────────
 # The registry crate is fine here: it has no tlsn-adjacent types. Its
@@ -106,7 +109,7 @@ tempfile = "3"
 # the keeper takes, so the prover and the keeper share one `Layout` and one
 # `AttestationWire`.
 [patch."https://github.com/libid-org/libID-rs"]
-libid-transcript = "0.11.1"
+libid-transcript = "0.12.1"
 
 [lints.clippy]
 absolute_paths = "deny"

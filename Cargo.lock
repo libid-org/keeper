@@ -2019,6 +2019,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "clmul"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "cfg-if",
+ "cpufeatures 0.3.1",
+ "zerocopy",
+]
+
+[[package]]
 name = "cmake"
 version = "0.1.58"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3810,6 +3820,7 @@ dependencies = [
  "libid-crypto",
  "libid-signer",
  "libid-tlsn",
+ "libid-tlsn-softspoken",
  "libid-transcript",
  "num-bigint 0.5.1",
  "reqwest",
@@ -3868,9 +3879,9 @@ dependencies = [
 
 [[package]]
 name = "libid-crypto"
-version = "0.11.1"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1abc590c8b067e26290cf889a80683086a8b0091894288fd501836be40e2e059"
+checksum = "62553f35abd44f02d7811e1e22ed2d858a6d297ef838160e3fa3e533ea23889f"
 dependencies = [
  "hex",
  "k256",
@@ -3887,9 +3898,9 @@ checksum = "5f714719f6dfceaee491304487cbeb92c4b95c7a03fdd3135fe4872c5b2e770f"
 
 [[package]]
 name = "libid-signer"
-version = "0.11.1"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7792d4db65163982baeefe327983bb3b7934d954af726a2b1bc23bb6dc453f3b"
+checksum = "86473b8ddb77780000c14b7c6078e9b895a09c466efc46a14da12a393bd438ce"
 dependencies = [
  "alloy",
  "aws-config",
@@ -3900,15 +3911,32 @@ dependencies = [
 
 [[package]]
 name = "libid-tlsn"
-version = "0.11.1"
-source = "git+https://github.com/libid-org/libID-rs?tag=v0.11.1#310678043e0ad39b9bb62e808f30633cce01ce64"
+version = "0.12.1"
+source = "git+https://github.com/libid-org/libID-rs?rev=1b117090d12581cd97914a5c56110fdbace3a930#1b117090d12581cd97914a5c56110fdbace3a930"
 dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
  "libid-transcript",
  "thiserror 2.0.20",
- "tlsn",
+ "tlsn 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "webpki-root-certs",
+]
+
+[[package]]
+name = "libid-tlsn-softspoken"
+version = "0.12.1"
+source = "git+https://github.com/libid-org/libID-rs?rev=1b117090d12581cd97914a5c56110fdbace3a930#1b117090d12581cd97914a5c56110fdbace3a930"
+dependencies = [
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "libid-transcript",
+ "thiserror 2.0.20",
+ "tlsn 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
  "tokio",
  "tokio-util",
  "tracing",
@@ -3917,9 +3945,9 @@ dependencies = [
 
 [[package]]
 name = "libid-transcript"
-version = "0.11.1"
+version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b91a1d1b49cd8b14ec1172d007752332e2a50e11975305d174ae9a4c0b2e96ee"
+checksum = "9a135b225fcd8f728869d6b7881d6da1568d2f1dbebd340fe2802e0fa4dfc6ec"
 dependencies = [
  "bincode 2.0.1",
  "httparse",
@@ -4008,6 +4036,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "matrix-transpose"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4039,8 +4075,17 @@ name = "mpz-circuits"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
- "mpz-circuits-core",
- "mpz-circuits-data",
+ "mpz-circuits-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-circuits-data 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+]
+
+[[package]]
+name = "mpz-circuits"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "mpz-circuits-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-circuits-data 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
 ]
 
 [[package]]
@@ -4059,12 +4104,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "mpz-circuits-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "bincode 1.3.3",
+ "itybity 0.3.3",
+ "once_cell",
+ "rand 0.10.2",
+ "regex",
+ "serde",
+ "serde_arrays",
+ "thiserror 2.0.20",
+]
+
+[[package]]
 name = "mpz-circuits-data"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
  "bincode 1.3.3",
- "mpz-circuits-core",
+ "mpz-circuits-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "once_cell",
+]
+
+[[package]]
+name = "mpz-circuits-data"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "bincode 1.3.3",
+ "mpz-circuits-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "once_cell",
 ]
 
@@ -4073,7 +4143,18 @@ name = "mpz-cointoss-core"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
- "mpz-core",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "opaque-debug",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-cointoss-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "opaque-debug",
  "serde",
  "thiserror 2.0.20",
@@ -4083,6 +4164,26 @@ dependencies = [
 name = "mpz-common"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
+dependencies = [
+ "async-task",
+ "async-trait",
+ "bytes",
+ "crossbeam-deque",
+ "crossbeam-utils",
+ "futures",
+ "pin-project-lite",
+ "pollster",
+ "serde",
+ "serio",
+ "thiserror 2.0.20",
+ "tokio",
+ "tokio-util",
+]
+
+[[package]]
+name = "mpz-common"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
 dependencies = [
  "async-task",
  "async-trait",
@@ -4110,7 +4211,31 @@ dependencies = [
  "blake3",
  "cfg-if",
  "cipher 0.5.2",
- "clmul",
+ "clmul 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "hybrid-array",
+ "itybity 0.3.3",
+ "once_cell",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rand_core 0.10.1",
+ "rayon",
+ "serde",
+ "thiserror 2.0.20",
+ "zerocopy",
+]
+
+[[package]]
+name = "mpz-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "aes 0.9.3",
+ "bcs 0.2.1",
+ "bitvec",
+ "blake3",
+ "cfg-if",
+ "cipher 0.5.2",
+ "clmul 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "hybrid-array",
  "itybity 0.3.3",
  "once_cell",
@@ -4132,7 +4257,26 @@ dependencies = [
  "crypto-bigint 0.7.5",
  "hybrid-array",
  "itybity 0.3.3",
- "mpz-core",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rayon",
+ "serde",
+ "thiserror 2.0.20",
+ "typenum",
+ "zerocopy",
+]
+
+[[package]]
+name = "mpz-fields"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "cpufeatures 0.3.1",
+ "crypto-bigint 0.7.5",
+ "hybrid-array",
+ "itybity 0.3.3",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "opaque-debug",
  "rand 0.10.2",
  "rayon",
@@ -4151,13 +4295,39 @@ dependencies = [
  "derive_builder 0.20.2",
  "futures",
  "hashbrown 0.17.1",
- "mpz-circuits",
- "mpz-common",
- "mpz-core",
- "mpz-garble-core",
- "mpz-memory-core",
- "mpz-ot",
- "mpz-vm-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-garble-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rangeset",
+ "serde",
+ "serio",
+ "thiserror 2.0.20",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "mpz-garble"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "derive_builder 0.20.2",
+ "futures",
+ "hashbrown 0.17.1",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-garble-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "opaque-debug",
  "rand 0.10.2",
  "rangeset",
@@ -4180,11 +4350,41 @@ dependencies = [
  "cipher 0.5.2",
  "derive_builder 0.20.2",
  "itybity 0.3.3",
- "mpz-circuits",
- "mpz-common",
- "mpz-core",
- "mpz-memory-core",
- "mpz-ot-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "once_cell",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "rangeset",
+ "rayon",
+ "serde",
+ "serde_arrays",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "mpz-garble-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "aes 0.9.3",
+ "bitvec",
+ "blake3",
+ "cfg-if",
+ "cipher 0.5.2",
+ "derive_builder 0.20.2",
+ "itybity 0.3.3",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "once_cell",
  "opaque-debug",
  "rand 0.10.2",
@@ -4205,9 +4405,22 @@ source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f
 dependencies = [
  "blake3",
  "itybity 0.3.3",
- "mpz-circuits",
- "mpz-core",
- "mpz-vm-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-hash"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "blake3",
+ "itybity 0.3.3",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "thiserror 2.0.20",
 ]
 
@@ -4218,10 +4431,27 @@ source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f
 dependencies = [
  "async-trait",
  "futures",
- "mpz-common",
- "mpz-core",
- "mpz-memory-core",
- "mpz-vm-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rangeset",
+ "serde",
+ "serio",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-ideal-vm"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "futures",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rangeset",
  "serde",
  "serio",
@@ -4236,7 +4466,22 @@ dependencies = [
  "blake3",
  "futures",
  "itybity 0.3.3",
- "mpz-core",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand 0.10.2",
+ "rangeset",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-memory-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "blake3",
+ "futures",
+ "itybity 0.3.3",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand 0.10.2",
  "rangeset",
  "serde",
@@ -4251,11 +4496,29 @@ dependencies = [
  "async-trait",
  "futures",
  "itybity 0.3.3",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-ole-core",
- "mpz-ot",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ole-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand 0.10.2",
+ "serio",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-ole"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "futures",
+ "itybity 0.3.3",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ole-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand 0.10.2",
  "serio",
  "thiserror 2.0.20",
@@ -4267,10 +4530,25 @@ version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
  "hybrid-array",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-ot-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand 0.10.2",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-ole-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "hybrid-array",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand 0.10.2",
  "serde",
  "thiserror 2.0.20",
@@ -4285,9 +4563,30 @@ dependencies = [
  "cfg-if",
  "futures",
  "itybity 0.3.3",
- "mpz-common",
- "mpz-core",
- "mpz-ot-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "serio",
+ "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "mpz-ot"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "cfg-if",
+ "futures",
+ "itybity 0.3.3",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "opaque-debug",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
@@ -4306,16 +4605,46 @@ dependencies = [
  "blake3",
  "cfg-if",
  "cipher 0.5.2",
- "clmul",
+ "clmul 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
  "curve25519-dalek",
  "derive_builder 0.20.2",
  "futures",
  "itybity 0.3.3",
- "matrix-transpose",
- "mpz-cointoss-core",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
+ "matrix-transpose 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-cointoss-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "rayon",
+ "serde",
+ "thiserror 2.0.20",
+ "tokio",
+ "zerocopy",
+]
+
+[[package]]
+name = "mpz-ot-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "aes 0.9.3",
+ "blake3",
+ "cfg-if",
+ "cipher 0.5.2",
+ "clmul 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "curve25519-dalek",
+ "derive_builder 0.20.2",
+ "futures",
+ "itybity 0.3.3",
+ "matrix-transpose 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-cointoss-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "opaque-debug",
  "rand 0.10.2",
  "rand_chacha 0.10.0",
@@ -4333,11 +4662,27 @@ version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
  "async-trait",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-ole",
- "mpz-share-conversion-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-share-conversion-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand 0.10.2",
+ "serio",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-share-conversion"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-share-conversion-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand 0.10.2",
  "serio",
  "thiserror 2.0.20",
@@ -4348,10 +4693,24 @@ name = "mpz-share-conversion-core"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88#23e2cc08ed11ae86d71f72fb968f1273d70c9e88"
 dependencies = [
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-ole-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ole-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand 0.10.2",
+ "serde",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-share-conversion-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ole-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand 0.10.2",
  "serde",
  "thiserror 2.0.20",
@@ -4364,9 +4723,22 @@ source = "git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f
 dependencies = [
  "async-trait",
  "futures",
- "mpz-circuits",
- "mpz-common",
- "mpz-memory-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-vm-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "futures",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "thiserror 2.0.20",
 ]
 
@@ -4379,11 +4751,29 @@ dependencies = [
  "blake3",
  "derive_builder 0.20.2",
  "futures",
- "mpz-common",
- "mpz-core",
- "mpz-ot",
- "mpz-vm-core",
- "mpz-zk-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-zk-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "serio",
+ "thiserror 2.0.20",
+]
+
+[[package]]
+name = "mpz-zk"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "async-trait",
+ "blake3",
+ "derive_builder 0.20.2",
+ "futures",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-zk-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "serio",
  "thiserror 2.0.20",
 ]
@@ -4396,9 +4786,28 @@ dependencies = [
  "blake3",
  "cfg-if",
  "itybity 0.3.3",
- "mpz-circuits",
- "mpz-core",
- "mpz-memory-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rand_chacha 0.10.0",
+ "rangeset",
+ "rayon",
+ "serde",
+ "thiserror 2.0.20",
+ "zerocopy",
+]
+
+[[package]]
+name = "mpz-zk-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab#bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab"
+dependencies = [
+ "blake3",
+ "cfg-if",
+ "itybity 0.3.3",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rand_chacha 0.10.0",
  "rangeset",
  "rayon",
@@ -6112,18 +6521,18 @@ dependencies = [
  "futures",
  "futures-plex",
  "ghash 0.5.1",
- "mpz-circuits",
- "mpz-common",
- "mpz-core",
- "mpz-garble",
- "mpz-garble-core",
- "mpz-hash",
- "mpz-ideal-vm",
- "mpz-memory-core",
- "mpz-ole",
- "mpz-ot",
- "mpz-vm-core",
- "mpz-zk",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-garble 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-garble-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-hash 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ideal-vm 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-zk 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
  "once_cell",
  "opaque-debug",
  "pin-project-lite",
@@ -6136,14 +6545,62 @@ dependencies = [
  "serde",
  "serio",
  "thiserror 1.0.69",
- "tlsn-attestation",
- "tlsn-cipher",
- "tlsn-core",
- "tlsn-deap",
- "tlsn-hmac-sha256",
- "tlsn-mpc-tls",
+ "tlsn-attestation 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-cipher 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-deap 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-hmac-sha256 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-mpc-tls 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
  "tlsn-mux",
- "tlsn-tls-core",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tokio",
+ "tracing",
+ "web-time 0.2.4",
+ "webpki-roots",
+]
+
+[[package]]
+name = "tlsn"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "aes 0.8.4",
+ "ctr 0.9.2",
+ "futures",
+ "futures-plex",
+ "ghash 0.5.1",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-garble 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-garble-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-hash 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ideal-vm 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-zk 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "once_cell",
+ "opaque-debug",
+ "pin-project-lite",
+ "rand 0.10.2",
+ "rangeset",
+ "rustls",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "semver 1.0.28",
+ "serde",
+ "serio",
+ "thiserror 1.0.69",
+ "tlsn-attestation 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-cipher 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-deap 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-hmac-sha256 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-mpc-tls 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-mux",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
  "tokio",
  "tracing",
  "web-time 0.2.4",
@@ -6164,8 +6621,26 @@ dependencies = [
  "serde",
  "thiserror 1.0.69",
  "tiny-keccak",
- "tlsn-core",
- "tlsn-tls-core",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+]
+
+[[package]]
+name = "tlsn-attestation"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "bcs 0.1.6",
+ "blake3",
+ "k256",
+ "opaque-debug",
+ "p256",
+ "rand 0.10.2",
+ "serde",
+ "thiserror 1.0.69",
+ "tiny-keccak",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
 ]
 
 [[package]]
@@ -6175,9 +6650,22 @@ source = "git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1#40a069565a2eae
 dependencies = [
  "aes 0.8.4",
  "async-trait",
- "mpz-circuits",
- "mpz-memory-core",
- "mpz-vm-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "thiserror 1.0.69",
+]
+
+[[package]]
+name = "tlsn-cipher"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "aes 0.8.4",
+ "async-trait",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "thiserror 1.0.69",
 ]
 
@@ -6203,7 +6691,36 @@ dependencies = [
  "spki 0.8.0",
  "thiserror 1.0.69",
  "tiny-keccak",
- "tlsn-tls-core",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "web-time 0.2.4",
+ "webpki-root-certs",
+ "webpki-roots",
+ "zeroize",
+]
+
+[[package]]
+name = "tlsn-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "bimap",
+ "blake3",
+ "const-oid 0.10.2",
+ "itybity 0.2.1",
+ "opaque-debug",
+ "rand 0.10.2",
+ "rand_chacha 0.10.0",
+ "rand_core 0.10.1",
+ "rangeset",
+ "rs_merkle",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "serde",
+ "sha2 0.10.9",
+ "spki 0.8.0",
+ "thiserror 1.0.69",
+ "tiny-keccak",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
  "web-time 0.2.4",
  "webpki-root-certs",
  "webpki-roots",
@@ -6217,9 +6734,26 @@ source = "git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1#40a069565a2eae
 dependencies = [
  "async-trait",
  "futures",
- "mpz-common",
- "mpz-core",
- "mpz-vm-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "rangeset",
+ "serde",
+ "serio",
+ "thiserror 1.0.69",
+ "tokio",
+]
+
+[[package]]
+name = "tlsn-deap"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "async-trait",
+ "futures",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "rangeset",
  "serde",
  "serio",
@@ -6232,10 +6766,24 @@ name = "tlsn-hmac-sha256"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1#40a069565a2eaecbb5e691dbc634be20e8498daf"
 dependencies = [
- "mpz-circuits",
- "mpz-core",
- "mpz-hash",
- "mpz-vm-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-hash 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tracing",
+]
+
+[[package]]
+name = "tlsn-hmac-sha256"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-hash 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "sha2 0.10.9",
  "thiserror 1.0.69",
  "tracing",
@@ -6248,13 +6796,36 @@ source = "git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1#40a069565a2eae
 dependencies = [
  "async-trait",
  "derive_builder 0.12.0",
- "mpz-circuits",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-memory-core",
- "mpz-share-conversion",
- "mpz-vm-core",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-share-conversion 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "p256",
+ "rand 0.10.2",
+ "rand06-compat",
+ "serio",
+ "thiserror 1.0.69",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "tlsn-key-exchange"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "async-trait",
+ "derive_builder 0.12.0",
+ "mpz-circuits 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-share-conversion 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
  "p256",
  "rand 0.10.2",
  "rand06-compat",
@@ -6273,14 +6844,14 @@ dependencies = [
  "async-trait",
  "derive_builder 0.12.0",
  "futures",
- "mpz-common",
- "mpz-core",
- "mpz-fields",
- "mpz-memory-core",
- "mpz-ole",
- "mpz-ot",
- "mpz-share-conversion",
- "mpz-vm-core",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-share-conversion 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/mpz2?rev=23e2cc08ed11ae86d71f72fb968f1273d70c9e88)",
  "p256",
  "pin-project-lite",
  "rand 0.10.2",
@@ -6288,11 +6859,45 @@ dependencies = [
  "serde",
  "serio",
  "thiserror 1.0.69",
- "tlsn-cipher",
- "tlsn-core",
- "tlsn-hmac-sha256",
- "tlsn-key-exchange",
- "tlsn-tls-core",
+ "tlsn-cipher 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-hmac-sha256 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-key-exchange 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1)",
+ "tokio",
+ "tracing",
+ "web-time 0.2.4",
+]
+
+[[package]]
+name = "tlsn-mpc-tls"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
+dependencies = [
+ "aes-gcm",
+ "async-trait",
+ "derive_builder 0.12.0",
+ "futures",
+ "mpz-common 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-fields 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-memory-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ole 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-ot 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-share-conversion 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "mpz-vm-core 0.1.0-beta.1 (git+https://github.com/libid-org/mpz?rev=bd3ea2a4ad6f69641b84b4a51657ba6a601a77ab)",
+ "p256",
+ "pin-project-lite",
+ "rand 0.10.2",
+ "ring",
+ "serde",
+ "serio",
+ "thiserror 1.0.69",
+ "tlsn-cipher 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-hmac-sha256 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-key-exchange 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
+ "tlsn-tls-core 0.1.0-beta.1 (git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6)",
  "tokio",
  "tracing",
  "web-time 0.2.4",
@@ -6318,6 +6923,26 @@ dependencies = [
 name = "tlsn-tls-core"
 version = "0.1.0-beta.1"
 source = "git+https://github.com/tlsnotary/tlsn?tag=v0.1.0-beta.1#40a069565a2eaecbb5e691dbc634be20e8498daf"
+dependencies = [
+ "futures",
+ "hmac 0.12.1",
+ "rand 0.10.2",
+ "ring",
+ "rustls-pemfile",
+ "rustls-pki-types",
+ "rustls-webpki",
+ "sct",
+ "serde",
+ "sha2 0.10.9",
+ "thiserror 1.0.69",
+ "tracing",
+ "web-time 0.2.4",
+]
+
+[[package]]
+name = "tlsn-tls-core"
+version = "0.1.0-beta.1"
+source = "git+https://github.com/libid-org/tlsn?rev=c06c93d2d34bf415942d3901e3894b2a893399c6#c06c93d2d34bf415942d3901e3894b2a893399c6"
 dependencies = [
  "futures",
  "hmac 0.12.1",

@@ -1,10 +1,11 @@
 //! Prover-side helpers for obtaining a [`NotarizedSession`] of the JWKS reading
 //! from a running notary -- the pieces the keeper consumes.
 
-use libid_tlsn::{
-    Error as TlsnError,
-    ProverResult,
+use std::sync::atomic::{
+    AtomicBool,
+    Ordering,
 };
+
 use libid_transcript::read_msg;
 use tokio::io::{
     AsyncRead,
@@ -17,6 +18,7 @@ use crate::jwks::{
     Issuer,
     NotarizedJwks,
     NotarizedSession,
+    Ot,
     Result,
 };
 
@@ -26,56 +28,62 @@ use crate::jwks::{
 /// request line and the `Host` header, not the agent.
 const USER_AGENT: &str = concat!("libid-keeper/", env!("CARGO_PKG_VERSION"));
 
-impl Issuer {
-    /// Run the MPC-TLS prover for a JWKS reading of this issuer over `socket`
-    /// (connected to a notary's TCP wire port). Fetches the issuer's JWKS jointly
-    /// with the notary and reveals the whole transcript in both directions
-    /// ([`jwks::layout`]): the contract reads the key set out of the record, so
-    /// every byte of it must be there.
-    ///
-    /// An encoded reply ends the session unsigned with [`Error::Encoded`].
-    ///
-    /// On success the notary has signed the session; read the
-    /// [`NotarizedSession`] from the returned `recovered_io` (or use
-    /// [`Issuer::notarize`], which does both).
-    pub async fn prove<T>(self, socket: T) -> Result<ProverResult<T>>
-    where
-        T: AsyncWrite + AsyncRead + Send + Unpin + 'static,
-    {
-        let request = self.request(USER_AGENT)?;
+/// One session of `$issuer`'s reading over `$socket`, driven by the crate
+/// `$tlsn`: the JWKS body and the recovered socket. The two crates are one
+/// source over two builds of tlsn, so their types differ and their items agree.
+macro_rules! session {
+    ($tlsn:ident, $issuer:expr, $socket:expr, $ot:expr) => {{
+        let request = $issuer.request(USER_AGENT)?;
+        let set_up = AtomicBool::new(false);
         let mut encoded = false;
-        let result = libid_tlsn::prover_generic(
-            socket,
+        let result = $tlsn::prover_generic(
+            $socket,
             request,
             |sent, recv| {
                 jwks::layout(sent, recv).ok_or_else(|| {
                     encoded = true;
-                    TlsnError::MpcTlsFailed {
+                    $tlsn::Error::MpcTlsFailed {
                         detail: "the reply carries a Content-Encoding".into(),
                     }
                 })
             },
-            // Nobody waits on a JWKS rotation the way a user waits on a claim: the
-            // keeper runs it on a timer and reads the result.
-            |_| {},
+            // Setup is the first step a session reports.
+            |_| set_up.store(true, Ordering::Relaxed),
         )
         .await;
         match result {
-            Err(_) if encoded => Err(Error::Encoded),
-            result => Ok(result?),
+            Ok(result) => (result.response_body, result.recovered_io),
+            Err(_) if encoded => return Err(Error::Encoded),
+            Err(e) if !set_up.into_inner() => {
+                return Err(Error::Setup {
+                    ot: $ot,
+                    detail: e.to_string(),
+                })
+            }
+            Err(e) => return Err(e.into()),
         }
-    }
+    }};
+}
 
-    /// Full prover round trip: run the MPC-TLS JWKS session against a notary and
-    /// read back the signed [`NotarizedSession`] over the recovered socket, with
-    /// the JWKS body the session revealed.
-    pub async fn notarize<T>(self, socket: T) -> Result<NotarizedJwks>
+impl Issuer {
+    /// Run the MPC-TLS prover for a JWKS reading of this issuer over `socket`
+    /// (connected to a notary's TCP wire port) and read back the signed
+    /// [`NotarizedSession`], with the JWKS body the session revealed. Fetches
+    /// the issuer's JWKS jointly with the notary and reveals the whole
+    /// transcript in both directions ([`jwks::layout`]): the contract reads the
+    /// key set out of the record, so every byte of it must be there.
+    ///
+    /// The notary must set sessions up with `ot`; with another one the session
+    /// ends with [`Error::Setup`], before the issuer is reached. An encoded
+    /// reply ends it unsigned with [`Error::Encoded`].
+    pub async fn notarize<T>(self, socket: T, ot: Ot) -> Result<NotarizedJwks>
     where
         T: AsyncWrite + AsyncRead + Send + Unpin + 'static,
     {
-        let result = self.prove(socket).await?;
-        let body = result.response_body;
-        let mut io = result.recovered_io;
+        let (body, mut io) = match ot {
+            Ot::Kos => session!(libid_tlsn, self, socket, ot),
+            Ot::SoftSpoken => session!(libid_tlsn_softspoken, self, socket, ot),
+        };
         let session: NotarizedSession = read_msg(&mut io).await?;
         Ok(NotarizedJwks { session, body })
     }

@@ -4,7 +4,7 @@
 #   cargo test --test e2e_real -- --ignored --nocapture
 #   docker compose down
 #
-# `up --wait` returns once anvil and the notary are healthy and `deploy` has
+# `up --wait` returns once anvil and the notaries are healthy and `deploy` has
 # converged the chain onto e2e/local-dev.toml, and fails if deploy failed.
 # `--build` re-checks e2e/ against the pinned release every run; the image
 # build is cached, so it costs seconds. CI runs these same commands
@@ -36,11 +36,12 @@ services:
       timeout: 3s
       retries: 30
 
-  # The PUBLISHED notary image, pulled not built, so the rotation is proven
-  # against the binary a deployment runs. The pin lives here and nowhere
+  # The PUBLISHED notary images, pulled not built, so the rotation is proven
+  # against the binary a deployment runs: one that sets sessions up with KOS,
+  # and below one that does with SoftSpoken. The pins live here and nowhere
   # else.
-  notary:
-    image: ghcr.io/libid-org/notary:0.7.0@sha256:66c04302d0d4752fbcafbafb5c03313f231dc93c0202f2d2d2b643bac75dd026
+  notary: &notary
+    image: ghcr.io/libid-org/notary:0.7.3@sha256:2402a9a156a76dfcbf2042027a261084f6a8c8164a37a08c99e1243de48c8a7c
     environment:
       NOTARY_HOST: 0.0.0.0
       NOTARY_PORT: 7047
@@ -60,6 +61,12 @@ services:
       timeout: 5s
       retries: 60
       start_period: 0s
+
+  notary-softspoken:
+    <<: *notary
+    image: ghcr.io/libid-org/notary:0.8.0-rc.1@sha256:7aa6db85c7c06ee0df2872c1390e232149cc64bf212fc4134c27c2dfbae2eba1
+    ports:
+      - "127.0.0.1:7048:7047"
 
   # One shot: libid-deploy from the pinned chain-configurations release (see
   # e2e/Dockerfile) converges anvil onto local-dev.toml, then exits. No

@@ -1,6 +1,6 @@
-//! The whole loop for real: a running notary, the contract stack
+//! The whole loop for real: running notaries, the contract stack
 //! `libid-deploy` lays down on anvil, each issuer's live JWKS, and one
-//! genuine MPC-TLS rotation per issuer.
+//! genuine MPC-TLS rotation per issuer and notary.
 //!
 //! The only test that drives a rotation: the keeper's prover runs a real
 //! session against each issuer whose roots contract the network file names,
@@ -36,8 +36,9 @@
 //!   #0 must be funded on its chain, since that key pays gas and the fee.
 //! * `KEEPER_E2E_RPC_URL=<url>` -- that chain's endpoint. Defaults to
 //!   `http://127.0.0.1:8545`, where compose publishes the stack's anvil.
-//! * `KEEPER_E2E_NOTARY=host:port` -- another notary. Defaults to
-//!   `127.0.0.1:7047`, where compose publishes the stack's.
+//! * `KEEPER_E2E_NOTARY=host:port` -- another notary, alone. Defaults to
+//!   `127.0.0.1:7047` and `127.0.0.1:7048`, where compose publishes the
+//!   stack's: one sets sessions up with KOS, one with SoftSpoken.
 //! * `KEEPER_E2E_NOTARY_ADDRESS=0x…` -- the trusted notary address, when the
 //!   notary signs with a key other than Anvil's dev key #1.
 //! * `KEEPER_E2E_CAPTURE=<path>` -- also write the record the keeper
@@ -74,8 +75,8 @@ use libid_contracts::bindings::ceremony::{
 };
 use libid_crypto::{
     hex_to_signing_key,
-    pubkey_to_eth_address,
     recover_eth_claim,
+    EthPublicKey,
 };
 use libid_signer::SignerSource;
 use serde::{
@@ -91,8 +92,8 @@ const NOTARY_KEY: &str =
     "59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d";
 /// Where compose publishes the stack's anvil.
 const DEFAULT_RPC_URL: &str = "http://127.0.0.1:8545";
-/// Where compose publishes the stack's notary.
-const DEFAULT_NOTARY: &str = "127.0.0.1:7047";
+/// Where compose publishes the stack's notaries: KOS, then SoftSpoken.
+const DEFAULT_NOTARIES: [&str; 2] = ["127.0.0.1:7047", "127.0.0.1:7048"];
 
 fn write_keeper_toml(dir: &Path, contents: &str) -> PathBuf {
     let path = dir.join("keeper.toml");
@@ -115,18 +116,24 @@ fn rpc_url_under_test() -> String {
     std::env::var("KEEPER_E2E_RPC_URL").unwrap_or_else(|_| DEFAULT_RPC_URL.to_string())
 }
 
-/// The notary this run talks to, from `KEEPER_E2E_NOTARY`, else the stack's.
-fn notary_under_test() -> String {
-    std::env::var("KEEPER_E2E_NOTARY").unwrap_or_else(|_| DEFAULT_NOTARY.to_string())
+/// The notaries this run talks to: `KEEPER_E2E_NOTARY`, else the stack's.
+fn notaries_under_test() -> Vec<String> {
+    std::env::var("KEEPER_E2E_NOTARY").map_or_else(
+        |_| DEFAULT_NOTARIES.map(String::from).to_vec(),
+        |notary| vec![notary],
+    )
 }
 
 /// The address the deployed `NotaryService` trusts: Anvil #1 by default, or
 /// `KEEPER_E2E_NOTARY_ADDRESS` when the notary signs with another key.
 fn trusted_notary_address() -> Address {
     env_address("KEEPER_E2E_NOTARY_ADDRESS").unwrap_or_else(|| {
-        Address::from(pubkey_to_eth_address(
-            hex_to_signing_key(NOTARY_KEY).unwrap().verifying_key(),
-        ))
+        Address::from(
+            hex_to_signing_key(NOTARY_KEY)
+                .unwrap()
+                .verifying_key()
+                .eth_address(),
+        )
     })
 }
 
@@ -173,8 +180,27 @@ fn created_at(attested_data: &[u8]) -> u64 {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs the compose stack (docker compose up -d --wait) and network to Google"]
-async fn keeper_rotates_the_roots_through_a_real_notary() {
-    let notary_addr = notary_under_test();
+async fn keeper_rotates_the_roots_through_each_real_notary() {
+    let chain =
+        ProviderBuilder::new().connect_http(rpc_url_under_test().parse().unwrap());
+    for notary in notaries_under_test() {
+        // Each notary's rotations are the chain's first.
+        let fresh: U256 = chain.raw_request("evm_snapshot".into(), ()).await.unwrap();
+        rotate_through(&notary).await;
+        let reverted: bool = chain
+            .raw_request("evm_revert".into(), (fresh,))
+            .await
+            .unwrap();
+        assert!(
+            reverted,
+            "the chain goes back to before {notary}'s rotations"
+        );
+    }
+}
+
+/// One keeper's rotations through the notary at `notary_addr`, on a chain that
+/// saw none.
+async fn rotate_through(notary_addr: &str) {
     let trusted = trusted_notary_address();
     let network_file = network_file_under_test();
     let rpc_url = rpc_url_under_test();
@@ -258,9 +284,11 @@ async fn keeper_rotates_the_roots_through_a_real_notary() {
             .session;
         let created_at = created_at(&session.attested_data);
         let digest = libid_crypto::keccak256(&session.attested_data);
-        let recovered = Address::from(pubkey_to_eth_address(
-            &recover_eth_claim(&session.notary_signature, &digest).unwrap(),
-        ));
+        let recovered = Address::from(
+            recover_eth_claim(&session.notary_signature, &digest)
+                .unwrap()
+                .eth_address(),
+        );
         assert_eq!(
             recovered, trusted,
             "the captured record must be the notary's"

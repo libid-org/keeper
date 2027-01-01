@@ -36,6 +36,26 @@ pub struct NotarizedJwks {
     pub body: Vec<u8>,
 }
 
+/// The OT extension a notary's tlsn sets a session up with. A prover and a
+/// notary with different ones cannot set up a session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ot {
+    /// Upstream tlsn's: `libid-tlsn`.
+    Kos,
+    /// That of libid-org's tlsn fork: `libid-tlsn-softspoken`.
+    SoftSpoken,
+}
+
+impl Ot {
+    /// The other one.
+    pub fn other(self) -> Self {
+        match self {
+            Self::Kos => Self::SoftSpoken,
+            Self::SoftSpoken => Self::Kos,
+        }
+    }
+}
+
 /// Errors from building or obtaining a JWKS reading.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -49,9 +69,21 @@ pub enum Error {
     /// does so for some requests, so another session may come back plain.
     #[error("the issuer's reply carries a Content-Encoding")]
     Encoded,
-    /// MPC-TLS session driving failed.
+    /// The notary did not set up the session, which one with another [`Ot`]
+    /// never does.
+    #[error("no session set up with {ot:?}: {detail}")]
+    Setup {
+        /// What the prover used.
+        ot: Ot,
+        /// Human-readable failure detail.
+        detail: String,
+    },
+    /// MPC-TLS session driving failed after setup.
     #[error(transparent)]
     Tlsn(#[from] libid_tlsn::Error),
+    /// MPC-TLS session driving failed after setup, over the fork.
+    #[error(transparent)]
+    TlsnSoftSpoken(#[from] libid_tlsn_softspoken::Error),
     /// Wire protocol / transcript range failure.
     #[error(transparent)]
     Transcript(#[from] libid_transcript::Error),
