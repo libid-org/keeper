@@ -130,7 +130,8 @@ pub async fn read_once(
             Ok(Attempt::Again)
         }
         Err(e @ jwks::Error::Setup { .. }) => {
-            tracing::warn!(issuer = %issuer, error = %e, "session not set up, trying the other OT");
+            // Each reading's first session with a SoftSpoken notary ends here.
+            tracing::info!(issuer = %issuer, error = %e, "session not set up, trying the other OT");
             Ok(Attempt::NotSetUp)
         }
         Err(e) => Err(e).context("MPC-TLS JWKS notarization failed"),
